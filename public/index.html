@@ -121,10 +121,16 @@
 
                             <div class="feed-meta">
                                 <span id="discover-meta" role="status" aria-live="polite">正在加载今日飙升...</span>
-                                <button id="discover-translate-btn" class="xhs-ai-chip press-host" type="button">
-                                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1-6.1-2.1 6.1-2.1L12 2.5z"/></svg>
-                                    <span>AI 译标题</span>
-                                </button>
+                                <div class="feed-meta-actions">
+                                    <button id="discover-unseen-btn" class="gn-unseen-btn hit-44 press-host" type="button" aria-pressed="false" aria-label="仅看未读项目">
+                                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12s3.5-6.5 10-6.5S22 12 22 12s-3.5 6.5-10 6.5S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>
+                                        <span>未看</span>
+                                    </button>
+                                    <button id="discover-translate-btn" class="xhs-ai-chip press-host" type="button">
+                                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1-6.1-2.1 6.1-2.1L12 2.5z"/></svg>
+                                        <span>AI 译标题</span>
+                                    </button>
+                                </div>
                             </div>
 
                             <div id="discover-error" class="state-card hidden">
@@ -225,12 +231,35 @@
                         </header>
 
                         <main id="saved-scroll" class="scroll-area saved-scroll">
+                            <div id="saved-filter-bar" class="gn-filter-bar">
+                                <div class="gn-filter-row">
+                                    <label class="gn-filter-search" for="saved-search-input">
+                                        <svg class="gn-search-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+                                        <input id="saved-search-input" type="search" aria-label="筛选收藏项目" placeholder="搜项目、译名、标签或笔记" autocomplete="off" />
+                                        <button id="saved-search-clear" class="gn-clear-btn hit-44 hidden" type="button" aria-label="清空筛选">
+                                            <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6L6 18"/><path d="M6 6l12 12"/></svg>
+                                        </button>
+                                    </label>
+                                    <button id="saved-backup-btn" class="gn-icon-circle hit-44 press-host" type="button" aria-label="备份与导入数据">
+                                        <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                                    </button>
+                                    <input id="backup-import-input" type="file" accept="application/json,.json" class="visually-hidden" tabindex="-1" aria-hidden="true" />
+                                </div>
+                                <div id="saved-tag-bar" class="gn-tag-strip" role="group" aria-label="收藏标签筛选"></div>
+                            </div>
+
                             <div id="saved-meta" class="feed-meta hidden">
                                 <span id="saved-meta-text">已同步 0 项</span>
                                 <button id="saved-translate-btn" class="xhs-ai-chip press-host" type="button">
                                     <svg aria-hidden="true" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.1 6.1 6.1 2.1-6.1 2.1-2.1 6.1-2.1-6.1-6.1-2.1 6.1-2.1L12 2.5z"/></svg>
                                     <span>AI 译标题</span>
                                 </button>
+                            </div>
+
+                            <div id="saved-filter-empty" class="state-card hidden">
+                                <h3>没有匹配的收藏</h3>
+                                <p>换个关键词或切换其他标签试试</p>
+                                <button id="saved-filter-reset" class="btn-ghost-xs press-host" type="button">重置筛选</button>
                             </div>
 
                             <div id="saved-connect-cta" class="state-card hidden">
@@ -441,7 +470,7 @@
                                 </div>
                             </div>
 
-                            <p class="profile-footer">GitNote · 小红书美学 × FlClash · v9</p>
+                            <p class="profile-footer">GitNote · 小红书美学 × FlClash · v13</p>
                         </main>
                     </section>
                 </div>
@@ -493,6 +522,7 @@
                         </div>
                     </div>
                     <a id="detail-github-link" class="detail-gh-btn press-host" href="#" target="_blank" rel="noopener noreferrer">去 GitHub</a>
+                    <div id="detail-progress-bar" class="gn-progress-bar" aria-hidden="true"></div>
                 </header>
 
                 <div id="detail-scroll" class="detail-scroll">
@@ -516,6 +546,21 @@
 
                     <div class="detail-body">
                         <div id="tab-panel-ai" class="detail-panel">
+                            <div id="detail-health-strip" class="gn-health-strip hidden" aria-label="项目活跃度与协议"></div>
+                            <div id="detail-quick-actions" class="gn-action-bar" aria-label="快捷操作">
+                                <button id="detail-copy-clone" class="gn-action-btn press-host" type="button">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg>
+                                    <span>复制 Clone</span>
+                                </button>
+                                <button id="detail-copy-md" class="gn-action-btn press-host" type="button">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                                    <span>复制摘要</span>
+                                </button>
+                                <button id="detail-tag-btn" class="gn-action-btn press-host" type="button">
+                                    <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+                                    <span>打标签</span>
+                                </button>
+                            </div>
                             <article id="detail-ai-section" class="xhs-note-article"></article>
                             <div class="xhs-divider" aria-hidden="true"></div>
                             <section class="qa-section">

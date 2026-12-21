@@ -9,6 +9,9 @@
         autoTranslate: 'gitnote_auto_translate',
         bookmarks: 'gitnote_bookmarks_v1',
         notes: 'gitnote_notes_v1',
+        tags: 'gitnote_tags_v1',
+        seen: 'gitnote_seen_v1',
+        hideSeen: 'gitnote_hide_seen_v1',
         cardCache: 'gitnote_card_cache_v1',
         explainCache: 'gitnote_explain_cache_v1',
         bannerDismissed: 'gitnote_banner_dismissed',
@@ -266,6 +269,31 @@
         return { profiles, activeId: defaultProfile.id };
     }
 
+    const DEFAULT_TAGS = ['AI工具', '效率', '前端', '系统与后端', '移动端', '影音', '网络工具'];
+
+    function loadTagsStore() {
+        const raw = loadJson(KEYS.tags, null);
+        const map = {};
+        if (raw && typeof raw.map === 'object' && raw.map) {
+            for (const [k, arr] of Object.entries(raw.map)) {
+                if (!Array.isArray(arr)) continue;
+                const clean = [...new Set(arr.map((t) => String(t || '').trim().slice(0, 12)).filter(Boolean))].slice(0, 5);
+                if (clean.length) map[k] = clean;
+            }
+        }
+        const customSrc = Array.isArray(raw?.custom) && raw.custom.length > 0 ? raw.custom : DEFAULT_TAGS;
+        const custom = [...new Set(customSrc.map((t) => String(t || '').trim().slice(0, 12)).filter(Boolean))].slice(0, 30);
+        return { version: 1, map, custom };
+    }
+
+    function saveTagsStore() {
+        try {
+            saveJson(KEYS.tags, state.tags);
+        } catch {
+            // ignore quota errors
+        }
+    }
+
     const aiBoot = initAiProfiles();
     const storedGhUser = loadJson(KEYS.ghUser, null);
     const savedAccentRaw = localStorage.getItem(KEYS.accent) || 'coral';
@@ -286,6 +314,8 @@
         savedTab: storedGhUser ? 'starred' : 'local',
         savedLoaded: false,
         saved: { repos: [], page: 1, hasMore: false, loading: false, loadingMore: false, lastLoadAt: 0, loadedKey: '' },
+        savedSearchQuery: '',
+        savedActiveTag: 'all',
         aiProfiles: aiBoot.profiles,
         aiActiveId: aiBoot.activeId,
         aiEditingId: aiBoot.activeId,
@@ -296,6 +326,9 @@
         autoTranslate: localStorage.getItem(KEYS.autoTranslate) !== 'false',
         bookmarks: loadJson(KEYS.bookmarks, {}),
         notes: loadJson(KEYS.notes, {}),
+        tags: loadTagsStore(),
+        seen: loadJson(KEYS.seen, {}),
+        hideSeen: localStorage.getItem(KEYS.hideSeen) === '1',
         cardCache: loadJson(KEYS.cardCache, {}),
         explainCache: loadJson(KEYS.explainCache, {}),
         bannerDismissed: localStorage.getItem(KEYS.bannerDismissed) === '1',
@@ -318,8 +351,17 @@
         translating: false,
     };
 
+    const REPO_CACHE_MAX = 30;
+    const REPO_CACHE_TTL = 5 * 60 * 1000;
+    const repoMemCache = new Map();
+    const repoInFlight = new Map();
+    let repoPrefetchActive = 0;
+
     let toastTimer = null;
     let noteSaveTimer = null;
+    let savedSearchTimer = null;
+    let detailSeenTimer = null;
+    let detailProgressRaf = 0;
     let devicePollTimer = null;
     let discoverAbort = null;
     let discoverSeq = 0;
@@ -396,12 +438,35 @@
         return state.ghToken ? { 'X-GitHub-Token': state.ghToken } : {};
     }
 
-    function showToast(msg, ms = 2200) {
+    function showToast(msg, optsOrMs = 2200) {
         const el = $('#toast');
-        el.textContent = msg;
+        if (!el) return;
+        const opts = typeof optsOrMs === 'object' && optsOrMs !== null
+            ? optsOrMs
+            : { duration: Number(optsOrMs) || 2200 };
+        const duration = Number(opts.duration) || 2200;
+        const type = opts.type || 'info';
+        const icoSvg = type === 'ok'
+            ? '<svg class="toast-ico ok" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.3 2.3 4.7-5.1"/></svg>'
+            : type === 'err'
+                ? '<svg class="toast-ico err" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 8v4.5"/><path d="M12 16h.01"/></svg>'
+                : '<svg class="toast-ico" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5"/><path d="M12 8h.01"/></svg>';
+        const actionHtml = opts.actionLabel && typeof opts.onAction === 'function'
+            ? `<button class="toast-action" type="button">${escapeHtml(opts.actionLabel)}</button>`
+            : '';
+        el.innerHTML = `${icoSvg}<span class="toast-msg">${escapeHtml(String(msg || ''))}</span>${actionHtml}`;
+        if (actionHtml) {
+            const actBtn = el.querySelector('.toast-action');
+            actBtn?.addEventListener('click', (e) => {
+                e.stopPropagation();
+                clearTimeout(toastTimer);
+                el.classList.add('hidden');
+                try { opts.onAction(); } catch { /* noop */ }
+            }, { once: true });
+        }
         el.classList.remove('hidden');
         clearTimeout(toastTimer);
-        toastTimer = setTimeout(() => el.classList.add('hidden'), ms);
+        toastTimer = setTimeout(() => el.classList.add('hidden'), duration);
     }
 
     function getCoverHeight(repo, orderIdx = 0) {
@@ -565,7 +630,7 @@
             if (state.activeRepo || isAnySheetOpen()) return;
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             const target = e.target;
-            if (target instanceof Element && target.closest('.pill-scroll, .carousel, input, textarea, select, .switch')) return;
+            if (target instanceof Element && target.closest('.pill-scroll, .gn-tag-strip, .carousel, input, textarea, select, .switch')) return;
 
             pointerId = e.pointerId;
             locked = false;
@@ -780,6 +845,7 @@
     }
 
     function finishCloseDetail() {
+        clearTimeout(detailSeenTimer);
         const overlay = $('#detail-overlay');
         const home = $('#home');
         const dim = $('#cover-dim');
@@ -1279,20 +1345,40 @@
         const cfg = state.pickerConfig;
         const listEl = $('#picker-options');
         if (!cfg || !listEl) return;
-        const q = String(filterText || '').trim().toLowerCase();
+        const rawTrim = String(filterText || '').trim();
+        const q = rawTrim.toLowerCase();
         const items = cfg.options.filter((o) => !q
             || o.title.toLowerCase().includes(q)
             || (o.subtitle || '').toLowerCase().includes(q)
             || String(o.value || '').toLowerCase().includes(q));
 
-        if (items.length === 0) {
+        const createItems = [];
+        if (cfg.allowCreate && rawTrim.length >= 1 && rawTrim.length <= 12) {
+            const exists = cfg.options.some((o) => String(o.value || '').toLowerCase() === q || o.title.toLowerCase() === q);
+            if (!exists) {
+                createItems.push({
+                    value: `__create__:${rawTrim}`,
+                    title: `+ 新建并添加「${rawTrim}」`,
+                    subtitle: '加入标签词典并立即绑定',
+                    badge: '新建',
+                    badgeType: 'rec',
+                    prose: true,
+                });
+            }
+        }
+        const finalItems = createItems.concat(items);
+
+        if (finalItems.length === 0) {
             listEl.innerHTML = '<div class="picker-empty">没有找到匹配的选项</div>';
             return;
         }
 
+        const selectedSet = cfg.selectedValues instanceof Set
+            ? cfg.selectedValues
+            : Array.isArray(cfg.selectedValues) ? new Set(cfg.selectedValues) : null;
         const checkSvg = '<svg aria-hidden="true" class="opt-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
-        listEl.innerHTML = items.map((o) => {
-            const selected = o.value === cfg.selectedValue;
+        listEl.innerHTML = finalItems.map((o) => {
+            const selected = selectedSet ? selectedSet.has(o.value) : (o.value === cfg.selectedValue);
             const badgeHtml = o.badge
                 ? `<span class="picker-badge ${o.badgeType || ''}">${escapeHtml(o.badge)}</span>`
                 : '';
@@ -1314,12 +1400,23 @@
         }).join('');
     }
 
-    function openCustomPicker({ title, options, selectedValue, searchable = false, searchPlaceholder = '搜索...', onSelect }) {
-        state.pickerConfig = { title, options, selectedValue, onSelect };
+    function openCustomPicker({
+        title,
+        options,
+        selectedValue = '',
+        selectedValues = null,
+        searchable = false,
+        alwaysShowSearch = false,
+        allowCreate = false,
+        keepOpen = false,
+        searchPlaceholder = '搜索...',
+        onSelect,
+    }) {
+        state.pickerConfig = { title, options, selectedValue, selectedValues, allowCreate, keepOpen, onSelect };
         $('#picker-title').textContent = title;
         const searchWrap = $('#picker-search-wrap');
         const searchInput = $('#picker-search-input');
-        const showSearch = Boolean(searchable && options.length > 6);
+        const showSearch = Boolean(alwaysShowSearch || (searchable && options.length > 6));
         searchWrap.classList.toggle('hidden', !showSearch);
         searchInput.value = '';
         searchInput.placeholder = searchPlaceholder;
@@ -1328,6 +1425,293 @@
         requestAnimationFrame(() => {
             const selectedEl = $('#picker-options .picker-opt.selected');
             selectedEl?.scrollIntoView({ block: 'center', behavior: 'instant' });
+        });
+    }
+
+    /* ========= v13: Tags, Recommendations & Safe Backup ========= */
+    function getRepoTags(fullName) {
+        return Array.isArray(state.tags.map[fullName]) ? state.tags.map[fullName] : [];
+    }
+
+    function recommendTagsForRepo(repo) {
+        if (!repo) return [];
+        const fullName = repo.fullName || `${repo.author || ''}/${repo.name || ''}`;
+        const out = [];
+        const pushTag = (t) => {
+            const clean = String(t || '').trim().slice(0, 12);
+            if (clean && !out.includes(clean)) out.push(clean);
+        };
+        const aiTag = state.cardCache[fullName]?.tag;
+        if (aiTag && aiTag.trim().length <= 8) pushTag(aiTag);
+
+        const text = `${fullName} ${repo.description || ''} ${(repo.topics || []).join(' ')}`.toLowerCase();
+        const lang = String(repo.language || '').toLowerCase();
+        if (['typescript', 'javascript', 'vue', 'svelte', 'html', 'css'].includes(lang)) {
+            pushTag('前端');
+        } else if (lang === 'python' || lang === 'jupyter notebook') {
+            pushTag(/\b(llm|agent|ai|gpt|rag|mcp|diffusion)\b/.test(text) ? 'AI工具' : '效率');
+        } else if (['go', 'rust', 'c++', 'c', 'java', 'zig'].includes(lang)) {
+            pushTag('系统与后端');
+        } else if (['swift', 'kotlin', 'dart', 'objective-c'].includes(lang)) {
+            pushTag('移动端');
+        } else if (['shell', 'dockerfile', 'hcl'].includes(lang)) {
+            pushTag('效率');
+        }
+
+        if (/(video|music|player|tv|media)/.test(text)) pushTag('影音');
+        if (/(proxy|clash|vpn|network)/.test(text)) pushTag('网络工具');
+        if (/(crawler|spider|scrape)/.test(text)) pushTag('爬虫');
+        if (/(note|markdown|doc|wiki)/.test(text)) pushTag('知识管理');
+
+        return out.slice(0, 3);
+    }
+
+    function buildTagPickerOptions(repo) {
+        const fullName = repo.fullName || `${repo.author}/${repo.name}`;
+        const bound = getRepoTags(fullName);
+        const boundSet = new Set(bound);
+        const recs = recommendTagsForRepo(repo);
+        const recSet = new Set(recs);
+        const ordered = [];
+        const seenNames = new Set();
+        const addOpt = (name, badge = '', badgeType = '') => {
+            if (!name || seenNames.has(name)) return;
+            seenNames.add(name);
+            ordered.push({ value: name, title: name, badge, badgeType, prose: true });
+        };
+        for (const t of bound) addOpt(t, '已绑定', 'stable');
+        for (const t of recs) if (!boundSet.has(t)) addOpt(t, '推荐', 'rec');
+        for (const t of state.tags.custom) if (!boundSet.has(t) && !recSet.has(t)) addOpt(t);
+        return { ordered, boundSet };
+    }
+
+    function openTagPickerForRepo(repo) {
+        if (!repo) return;
+        const fullName = repo.fullName || `${repo.author}/${repo.name}`;
+        const syncPickerState = () => {
+            const { ordered, boundSet } = buildTagPickerOptions(repo);
+            if (state.pickerConfig) {
+                state.pickerConfig.options = ordered;
+                state.pickerConfig.selectedValues = boundSet;
+            }
+            return { ordered, boundSet };
+        };
+        const { ordered, boundSet } = buildTagPickerOptions(repo);
+        openCustomPicker({
+            title: `给 ${repo.name || fullName} 打标签`,
+            options: ordered,
+            selectedValues: boundSet,
+            alwaysShowSearch: true,
+            allowCreate: true,
+            keepOpen: true,
+            searchPlaceholder: '搜索或输入新标签（1~12 字）',
+            onSelect: (val) => {
+                let tagName = val;
+                const isCreate = val.startsWith('__create__:');
+                if (isCreate) {
+                    tagName = val.slice('__create__:'.length).trim().slice(0, 12);
+                    if (!tagName) return;
+                    if (!state.tags.custom.includes(tagName)) {
+                        if (state.tags.custom.length >= 30) {
+                            showToast('全局标签已达 30 个上限', { type: 'err' });
+                            return;
+                        }
+                        state.tags.custom.push(tagName);
+                    }
+                }
+                const list = [...getRepoTags(fullName)];
+                const idx = list.indexOf(tagName);
+                if (idx >= 0 && !isCreate) {
+                    list.splice(idx, 1);
+                } else if (idx < 0) {
+                    if (list.length >= 5) {
+                        showToast('单个项目最多绑定 5 个标签', { type: 'err' });
+                        return;
+                    }
+                    list.push(tagName);
+                    if (!state.tags.custom.includes(tagName) && state.tags.custom.length < 30) {
+                        state.tags.custom.push(tagName);
+                    }
+                }
+                if (list.length > 0) state.tags.map[fullName] = list;
+                else delete state.tags.map[fullName];
+                saveTagsStore();
+                syncPickerState();
+                const searchInput = $('#picker-search-input');
+                if (isCreate && searchInput) searchInput.value = '';
+                renderPickerList(searchInput?.value || '');
+                renderSavedTagBar();
+                if (state.savedTab !== 'following' && state.pageIndex === 2) applySavedFiltersAndRender();
+                if (state.activeRepo?.fullName === fullName) renderDetailHealthStrip(state.activeRepo);
+                showToast(idx >= 0 && !isCreate ? `已移除标签「${tagName}」` : `已打标签「${tagName}」`, { type: 'ok', duration: 1800 });
+            },
+        });
+    }
+
+    function openCreateGlobalTagPicker() {
+        const options = state.tags.custom.map((t) => ({ value: t, title: t, subtitle: '点击即可筛选该标签', prose: true }));
+        openCustomPicker({
+            title: '新建或切换标签',
+            options,
+            selectedValue: state.savedActiveTag,
+            alwaysShowSearch: true,
+            allowCreate: true,
+            searchPlaceholder: '输入新标签名（1~12 字）',
+            onSelect: (val) => {
+                let tagName = val;
+                if (val.startsWith('__create__:')) {
+                    tagName = val.slice('__create__:'.length).trim().slice(0, 12);
+                    if (!tagName) return;
+                    if (!state.tags.custom.includes(tagName)) {
+                        if (state.tags.custom.length >= 30) {
+                            showToast('全局标签已达 30 个上限', { type: 'err' });
+                            return;
+                        }
+                        state.tags.custom.push(tagName);
+                        saveTagsStore();
+                        showToast(`已新建标签「${tagName}」`, { type: 'ok' });
+                    }
+                }
+                state.savedActiveTag = tagName;
+                renderSavedTagBar();
+                applySavedFiltersAndRender();
+            },
+        });
+    }
+
+    function exportBackupJson() {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        const dateStr = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}`;
+        // 严格白名单：仅导出收藏、标签、笔记，绝不含 API Key / GitHub PAT
+        const payload = {
+            app: 'gitnote-mobile',
+            schemaVersion: 1,
+            exportedAt: now.toISOString(),
+            data: {
+                bookmarks: state.bookmarks || {},
+                notes: state.notes || {},
+                tags: state.tags || { version: 1, map: {}, custom: DEFAULT_TAGS },
+            },
+        };
+        const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json;charset=utf-8' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `gitnote-backup-${dateStr}.json`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        showToast(`已导出 ${Object.keys(payload.data.bookmarks).length} 条收藏与笔记`, { type: 'ok' });
+    }
+
+    async function handleBackupImportFile(file) {
+        if (!file) return;
+        if (file.size > 2 * 1024 * 1024) {
+            showToast('备份文件超过 2MB 上限', { type: 'err' });
+            return;
+        }
+        try {
+            const text = await file.text();
+            const parsed = JSON.parse(text);
+            if (!parsed || parsed.app !== 'gitnote-mobile' || parsed.schemaVersion !== 1 || typeof parsed.data !== 'object' || !parsed.data) {
+                showToast('无效的 GitNote 备份文件格式', { type: 'err' });
+                return;
+            }
+            let bmMerged = 0;
+            let noteMerged = 0;
+            let tagMerged = 0;
+
+            const inBm = parsed.data.bookmarks;
+            if (inBm && typeof inBm === 'object') {
+                for (const [k, item] of Object.entries(inBm)) {
+                    if (!item || typeof item !== 'object') continue;
+                    const cur = state.bookmarks[k];
+                    if (!cur || (Number(item.savedAt) || 0) >= (Number(cur.savedAt) || 0)) {
+                        state.bookmarks[k] = { ...item, fullName: item.fullName || k };
+                        bmMerged += 1;
+                    }
+                }
+                saveJson(KEYS.bookmarks, state.bookmarks);
+            }
+
+            const inNotes = parsed.data.notes;
+            if (inNotes && typeof inNotes === 'object') {
+                for (const [k, item] of Object.entries(inNotes)) {
+                    if (!item || typeof item !== 'object' || typeof item.text !== 'string') continue;
+                    const cur = state.notes[k];
+                    if (!cur || (Number(item.updatedAt) || 0) >= (Number(cur.updatedAt) || 0)) {
+                        state.notes[k] = { text: item.text, updatedAt: Number(item.updatedAt) || Date.now() };
+                        noteMerged += 1;
+                    }
+                }
+                saveJson(KEYS.notes, state.notes);
+            }
+
+            const inTags = parsed.data.tags;
+            if (inTags && typeof inTags === 'object') {
+                if (Array.isArray(inTags.custom)) {
+                    for (const t of inTags.custom) {
+                        const clean = String(t || '').trim().slice(0, 12);
+                        if (clean && !state.tags.custom.includes(clean) && state.tags.custom.length < 30) {
+                            state.tags.custom.push(clean);
+                        }
+                    }
+                }
+                if (inTags.map && typeof inTags.map === 'object') {
+                    for (const [k, arr] of Object.entries(inTags.map)) {
+                        if (!Array.isArray(arr)) continue;
+                        const cur = getRepoTags(k);
+                        const merged = [...new Set([...cur, ...arr.map((t) => String(t || '').trim().slice(0, 12)).filter(Boolean)])].slice(0, 5);
+                        if (merged.length > 0) {
+                            state.tags.map[k] = merged;
+                            tagMerged += 1;
+                        }
+                    }
+                }
+                saveTagsStore();
+            }
+
+            renderSavedTagBar();
+            if (state.savedTab !== 'following') applySavedFiltersAndRender();
+            updateCacheStats();
+            showToast(`已安全合并：${bmMerged} 收藏 · ${noteMerged} 笔记 · ${tagMerged} 标签`, { type: 'ok', duration: 3200 });
+        } catch {
+            showToast('解析备份 JSON 失败，请检查文件', { type: 'err' });
+        }
+    }
+
+    function openBackupPicker() {
+        openCustomPicker({
+            title: '数据备份与恢复',
+            options: [
+                {
+                    value: 'export',
+                    title: '导出备份 JSON',
+                    subtitle: '仅含收藏 / 标签 / 笔记，严格不含 API Key 与 GitHub 凭证',
+                    badge: '安全',
+                    badgeType: 'stable',
+                    prose: true,
+                },
+                {
+                    value: 'import',
+                    title: '导入并安全合并 JSON',
+                    subtitle: '保留较新时间戳的收藏与笔记，标签自动去重合并（<= 2MB）',
+                    prose: true,
+                },
+            ],
+            onSelect: (val) => {
+                if (val === 'export') {
+                    exportBackupJson();
+                } else if (val === 'import') {
+                    const input = $('#backup-import-input');
+                    if (input) {
+                        input.value = '';
+                        input.click();
+                    }
+                }
+            },
         });
     }
 
@@ -1572,11 +1956,23 @@
         showToast('已删除配置');
     }
 
+    function getRepoHealth(pushedAt) {
+        if (!pushedAt) return null;
+        const ts = Date.parse(pushedAt);
+        if (!Number.isFinite(ts)) return null;
+        const days = Math.max(0, (Date.now() - ts) / 86400000);
+        if (days <= 30) return { level: 'active', label: '活跃' };
+        if (days <= 180) return { level: 'mid', label: '维护中' };
+        if (days > 365) return { level: 'stale', label: '长期未更' };
+        return null;
+    }
+
     /* ========= Waterfall Cards (4 Xiaohongshu Editorial Cover Variants) ========= */
     function buildCardHtml(repo, staggerIdx = 0, orderIdx = 0) {
         const fullName = repo.fullName || `${repo.author}/${repo.name}`;
         const cardAi = state.cardCache[fullName];
         const saved = Boolean(state.bookmarks[fullName]);
+        const isSeen = Boolean(state.seen[fullName]);
         const hasNote = Boolean(state.notes[fullName]?.text?.trim());
         const height = getCoverHeight(repo, orderIdx);
         const langColor = repo.languageColor || '#FF2442';
@@ -1585,6 +1981,9 @@
         const tagHtml = cardAi?.tag ? `<span class="note-title-tag">${escapeHtml(cardAi.tag)}</span>` : '';
         const aiMiniBadge = cardAi ? '<span class="ai-mini-badge">AI</span>' : '';
         const noteDot = hasNote ? `<span class="card-note-dot" title="有私人笔记" aria-label="有私人笔记">${NOTE_ICON_SVG}</span>` : '';
+        const seenTag = isSeen ? '<span class="card-seen-tag">已看</span>' : '';
+        const health = getRepoHealth(repo.pushedAt);
+        const healthDot = health ? `<span class="gn-card-health" title="${escapeHtml(health.label)}"><span class="gn-health-dot ${health.level}" aria-hidden="true"></span></span>` : '';
         const spikeLabel = repo.isPrivate ? '私有' : (repo.starsToday || '热门');
 
         const coverVariant = XHS_COVER_PATTERN[Math.abs(orderIdx) % XHS_COVER_PATTERN.length];
@@ -1598,10 +1997,14 @@
             : coverVariant === 'cover-split'
                 ? '<span class="cover-split-rule" aria-hidden="true"></span>'
                 : '';
+        const coverWatermark = coverVariant === 'cover-split' && repo.stars
+            ? `<span class="cover-watermark" aria-hidden="true">${escapeHtml(repo.stars)}</span>`
+            : '';
 
         return `
-            <article class="note-card" tabindex="0" style="--i:${staggerIdx}" data-fullname="${escapeHtml(fullName)}">
+            <article class="note-card ${isSeen ? 'is-seen' : ''}" tabindex="0" style="--i:${staggerIdx}" data-fullname="${escapeHtml(fullName)}">
                 <div class="note-cover ${coverVariant}" style="${coverStyleAttr}">
+                    ${coverWatermark}
                     <div class="cover-overlay-top">
                         <span class="lang-badge">
                             <span class="lang-dot" style="background:${escapeHtml(langColor)}"></span>
@@ -1625,9 +2028,11 @@
                         <div class="note-author">
                             <img src="${escapeHtml(safeUrl(repo.avatar))}" alt="" loading="lazy" data-initial="${escapeHtml((repo.author || 'G').slice(0, 1))}" />
                             <span>${escapeHtml(repo.author)}</span>
+                            ${healthDot}
+                            ${seenTag}
                             ${noteDot}
                         </div>
-                        <button class="card-like-btn ${saved ? 'saved' : ''}" type="button" data-action="save" data-fullname="${escapeHtml(fullName)}" aria-label="收藏 ${escapeHtml(repo.name)}" aria-pressed="${saved}">
+                        <button class="card-like-btn hit-44 ${saved ? 'saved' : ''}" type="button" data-action="save" data-fullname="${escapeHtml(fullName)}" aria-label="收藏 ${escapeHtml(repo.name)}" aria-pressed="${saved}">
                             <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 20l-1.2-1.1C5.7 14.3 2.5 11.4 2.5 7.8 2.5 5 4.7 2.8 7.5 2.8c1.6 0 3.1.8 4.5 2 1.4-1.2 2.9-2 4.5-2 2.8 0 5 2.2 5 5 0 3.6-3.2 6.5-8.3 11.1L12 20z"/></svg>
                             <span>${escapeHtml(repo.stars || '0')}</span>
                         </button>
@@ -1650,9 +2055,11 @@
         if (!repo) return;
         const cardAi = state.cardCache[fullName];
         const saved = Boolean(state.bookmarks[fullName]);
+        const isSeen = Boolean(state.seen[fullName]);
         const hasNote = Boolean(state.notes[fullName]?.text?.trim());
         const els = $$(`.note-card[data-fullname="${CSS.escape(fullName)}"]`);
         for (const el of els) {
+            el.classList.toggle('is-seen', isSeen);
             const titleEl = el.querySelector('.note-title');
             if (titleEl && cardAi?.xhsTitle) {
                 titleEl.innerHTML = `${cardAi.tag ? `<span class="note-title-tag">${escapeHtml(cardAi.tag)}</span>` : ''}${escapeHtml(cardAi.xhsTitle)}`;
@@ -1668,6 +2075,12 @@
             }
             const authorWrap = el.querySelector('.note-author');
             if (authorWrap) {
+                const existingSeen = authorWrap.querySelector('.card-seen-tag');
+                if (isSeen && !existingSeen) {
+                    authorWrap.insertAdjacentHTML('beforeend', '<span class="card-seen-tag">已看</span>');
+                } else if (!isSeen && existingSeen) {
+                    existingSeen.remove();
+                }
                 const existingDot = authorWrap.querySelector('.card-note-dot');
                 if (hasNote && !existingDot) {
                     authorWrap.insertAdjacentHTML('beforeend', `<span class="card-note-dot" title="有私人笔记" aria-label="有私人笔记">${NOTE_ICON_SVG}</span>`);
@@ -1807,13 +2220,22 @@
                 return;
             }
 
-            if (uniqueNew.length > 0) renderMasonry(uniqueNew, leftEl, rightEl, append);
-            metaText.textContent = `${label} · ${d.repos.length} 项`;
+            const toRender = state.hideSeen ? uniqueNew.filter((r) => !state.seen[r.fullName]) : uniqueNew;
+            if (toRender.length > 0) renderMasonry(toRender, leftEl, rightEl, append);
+            const visibleCount = state.hideSeen ? d.repos.filter((r) => !state.seen[r.fullName]).length : d.repos.length;
+            metaText.textContent = state.hideSeen ? `${label} · 未看 ${visibleCount}/${d.repos.length}` : `${label} · ${d.repos.length} 项`;
             if (!d.hasMore) endText.classList.remove('hidden');
-            if (uniqueNew.length > 0 && isAiReady() && state.autoTranslate) {
-                enqueueTranslation(uniqueNew.slice(0, 10));
+            if (toRender.length > 0 && isAiReady() && state.autoTranslate) {
+                enqueueTranslation(toRender.slice(0, 10));
             }
             syncFloatingTranslatePill();
+            if (state.hideSeen && visibleCount < 6 && d.hasMore && !d.loadingMore) {
+                setTimeout(() => {
+                    if (state.hideSeen && !d.loading && !d.loadingMore && d.hasMore) {
+                        fetchDiscoverFeed({ append: true });
+                    }
+                }, 120);
+            }
         } catch (err) {
             if (err?.name === 'AbortError' || mySeq !== discoverSeq) return;
             if (append) {
@@ -1933,6 +2355,143 @@
     }
 
     /* ========= Saved & GitHub Sync ========= */
+    function renderDiscoverFromCache() {
+        const d = state.discover;
+        const leftEl = $('#discover-left');
+        const rightEl = $('#discover-right');
+        if (!leftEl || !rightEl || d.loading) return;
+        const visible = state.hideSeen ? d.repos.filter((r) => !state.seen[r.fullName]) : d.repos;
+        renderMasonry(visible, leftEl, rightEl, false);
+        const metaText = $('#discover-meta');
+        if (metaText) {
+            const base = (metaText.textContent || '').split(' · ')[0] || '发现';
+            metaText.textContent = state.hideSeen
+                ? `${base} · 未看 ${visible.length}/${d.repos.length}`
+                : `${base} · ${d.repos.length} 项`;
+        }
+        syncFloatingTranslatePill();
+        if (state.hideSeen && visible.length < 6 && d.hasMore && !d.loadingMore) {
+            fetchDiscoverFeed({ append: true });
+        }
+    }
+
+    function syncSavedFilterBarVisibility() {
+        const bar = $('#saved-filter-bar');
+        if (!bar) return;
+        const hide = state.savedTab === 'following';
+        bar.classList.toggle('hidden', hide);
+        if (hide) $('#saved-filter-empty')?.classList.add('hidden');
+    }
+
+    function getSavedSourceRepos() {
+        if (state.savedTab === 'local') {
+            return Object.values(state.bookmarks).sort((a, b) => (b.savedAt || 0) - (a.savedAt || 0));
+        }
+        return state.saved.repos || [];
+    }
+
+    function renderSavedTagBar() {
+        const bar = $('#saved-tag-bar');
+        if (!bar) return;
+        const counts = new Map();
+        for (const arr of Object.values(state.tags.map || {})) {
+            if (!Array.isArray(arr)) continue;
+            for (const t of arr) counts.set(t, (counts.get(t) || 0) + 1);
+        }
+        const usedTags = [...counts.entries()]
+            .sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+            .map(([name]) => name);
+        const allTags = [...usedTags];
+        for (const t of state.tags.custom) {
+            if (!allTags.includes(t)) allTags.push(t);
+        }
+
+        const fixed = [
+            { val: 'all', label: '全部' },
+            { val: '__has_note__', label: '有笔记' },
+            { val: '__untagged__', label: '未分类' },
+        ];
+        const plusSvg = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"/><path d="M5 12h14"/></svg>';
+        const chipsHtml = fixed.map((f) => `
+            <button type="button" class="gn-tag-chip press-host ${state.savedActiveTag === f.val ? 'active' : ''}" data-saved-tag="${escapeHtml(f.val)}">${escapeHtml(f.label)}</button>
+        `).join('') + allTags.map((t) => {
+            const cnt = counts.get(t) || 0;
+            const label = cnt > 0 ? `${t} ${cnt}` : t;
+            return `<button type="button" class="gn-tag-chip press-host ${state.savedActiveTag === t ? 'active' : ''}" data-saved-tag="${escapeHtml(t)}">${escapeHtml(label)}</button>`;
+        }).join('') + `<button type="button" class="gn-tag-chip suggest press-host" data-saved-tag="__add__">${plusSvg}<span>标签</span></button>`;
+
+        bar.innerHTML = chipsHtml;
+    }
+
+    function filterSavedRepos(list) {
+        if (state.savedTab === 'following') return list;
+        const activeTag = state.savedActiveTag || 'all';
+        const q = String(state.savedSearchQuery || '').trim().toLowerCase();
+        const terms = q ? q.split(/\s+/).filter(Boolean) : [];
+        return list.filter((repo) => {
+            const fullName = repo.fullName || `${repo.author || ''}/${repo.name || ''}`;
+            const repoTags = getRepoTags(fullName);
+            const noteText = state.notes[fullName]?.text || '';
+            if (activeTag === '__has_note__' && !noteText.trim()) return false;
+            if (activeTag === '__untagged__' && repoTags.length > 0) return false;
+            if (activeTag !== 'all' && activeTag !== '__has_note__' && activeTag !== '__untagged__') {
+                if (!repoTags.includes(activeTag)) return false;
+            }
+            if (terms.length > 0) {
+                const card = state.cardCache[fullName];
+                const haystack = [
+                    fullName,
+                    repo.description || '',
+                    repo.language || '',
+                    card?.xhsTitle || '',
+                    card?.hook || '',
+                    card?.tag || '',
+                    repoTags.join(' '),
+                    noteText,
+                ].join(' ').toLowerCase();
+                for (const term of terms) {
+                    if (!haystack.includes(term)) return false;
+                }
+            }
+            return true;
+        });
+    }
+
+    function applySavedFiltersAndRender() {
+        const leftEl = $('#saved-left');
+        const rightEl = $('#saved-right');
+        const filterEmptyEl = $('#saved-filter-empty');
+        const emptyEl = $('#saved-empty');
+        const ctaEl = $('#saved-connect-cta');
+        if (!leftEl || !rightEl) return;
+
+        syncSavedFilterBarVisibility();
+        if (state.savedTab !== 'local' && !isGithubConnected()) {
+            filterEmptyEl?.classList.add('hidden');
+            return;
+        }
+        const source = getSavedSourceRepos();
+        if (source.length === 0) {
+            filterEmptyEl?.classList.add('hidden');
+            return;
+        }
+        ctaEl?.classList.add('hidden');
+        emptyEl?.classList.add('hidden');
+
+        const filtered = filterSavedRepos(source);
+        const isFiltering = state.savedTab !== 'following' && (state.savedActiveTag !== 'all' || Boolean(state.savedSearchQuery.trim()));
+        if (filtered.length === 0 && isFiltering) {
+            leftEl.innerHTML = '';
+            rightEl.innerHTML = '';
+            filterEmptyEl?.classList.remove('hidden');
+        } else {
+            filterEmptyEl?.classList.add('hidden');
+            renderMasonry(filtered, leftEl, rightEl, false);
+        }
+        $('#saved-count').textContent = isFiltering ? `${filtered.length}/${source.length} 项` : `${source.length} 项`;
+        syncFloatingTranslatePill();
+    }
+
     function switchSavedTab(tab, { refresh = false } = {}) {
         state.savedTab = tab;
         $$('#saved-tabs .xhs-nav-tab').forEach((b) => {
@@ -1940,6 +2499,8 @@
             b.classList.toggle('active', active);
             b.setAttribute('aria-selected', String(active));
         });
+        syncSavedFilterBarVisibility();
+        renderSavedTagBar();
         requestAnimationFrame(() => syncUnderlineIndicator('#saved-tabs', '#saved-tabs-thumb', '.xhs-nav-tab.active', { width: 20 }));
         if (tab === 'local') renderLocalSaved();
         else fetchGithubSync({ type: tab, append: false, refresh });
@@ -1954,8 +2515,11 @@
         $('#saved-loading-more').classList.add('hidden');
         $('#saved-more-error').classList.add('hidden');
         $('#saved-end-text').classList.add('hidden');
+        $('#saved-filter-empty')?.classList.add('hidden');
         $('#saved-count').textContent = `${list.length} 项`;
         state.saved.hasMore = false;
+        syncSavedFilterBarVisibility();
+        renderSavedTagBar();
 
         if (list.length === 0) {
             $('#saved-empty-title').textContent = '暂无收藏';
@@ -1966,7 +2530,7 @@
             return;
         }
         $('#saved-empty').classList.add('hidden');
-        renderMasonry(list, leftEl, rightEl, false);
+        applySavedFiltersAndRender();
         if (list.length > 0 && isAiReady() && state.autoTranslate) {
             enqueueTranslation(list.slice(0, 10));
         }
@@ -2006,7 +2570,7 @@
             ctaEl.classList.add('hidden');
             emptyEl.classList.add('hidden');
             metaEl.classList.remove('hidden');
-            renderMasonry(sv.repos, leftEl, rightEl, false);
+            applySavedFiltersAndRender();
             return;
         }
 
@@ -2075,7 +2639,12 @@
                 return;
             }
 
-            if (uniqueNew.length > 0) renderMasonry(uniqueNew, leftEl, rightEl, append);
+            if (type !== 'following' && (state.savedActiveTag !== 'all' || state.savedSearchQuery.trim())) {
+                applySavedFiltersAndRender();
+            } else if (uniqueNew.length > 0) {
+                $('#saved-filter-empty')?.classList.add('hidden');
+                renderMasonry(uniqueNew, leftEl, rightEl, append);
+            }
             if (!sv.hasMore) endText.classList.remove('hidden');
             if (uniqueNew.length > 0 && isAiReady() && state.autoTranslate) {
                 enqueueTranslation(uniqueNew.slice(0, 10));
@@ -2455,16 +3024,46 @@
         if (shouldFetch) fetchDiscoverFeed({ append: false });
     }
 
+    function triggerLikePop(fullName) {
+        const btns = $$(`.card-like-btn[data-fullname="${CSS.escape(fullName)}"]`);
+        for (const btn of btns) {
+            btn.classList.remove('pop');
+            void btn.offsetWidth;
+            btn.classList.add('pop');
+            btn.addEventListener('animationend', () => btn.classList.remove('pop'), { once: true });
+        }
+    }
+
     function toggleBookmark(fullName, repoObj = null) {
         const existing = state.bookmarks[fullName];
         if (existing) {
+            const snapshot = { ...existing };
             delete state.bookmarks[fullName];
-            showToast('已取消收藏');
+            showToast('已取消收藏', {
+                type: 'info',
+                duration: 3600,
+                actionLabel: '撤销',
+                onAction: () => {
+                    state.bookmarks[fullName] = snapshot;
+                    saveJson(KEYS.bookmarks, state.bookmarks);
+                    updateCardInPlace(fullName);
+                    triggerLikePop(fullName);
+                    if (state.activeRepo?.fullName === fullName) {
+                        const saveBtn = $('#detail-save-btn');
+                        saveBtn?.classList.add('saved');
+                        saveBtn?.setAttribute('aria-pressed', 'true');
+                    }
+                    if (state.savedTab === 'local') renderLocalSaved();
+                    updateCacheStats();
+                    showToast('已恢复收藏', { type: 'ok', duration: 1800 });
+                },
+            });
         } else {
             const src = repoObj || findRepoByFullName(fullName);
             if (!src) return;
             state.bookmarks[fullName] = { ...src, savedAt: Date.now() };
-            showToast('已加入收藏');
+            showToast('已加入收藏', { type: 'ok', duration: 2000 });
+            requestAnimationFrame(() => triggerLikePop(fullName));
         }
         saveJson(KEYS.bookmarks, state.bookmarks);
         updateCardInPlace(fullName);
@@ -3043,6 +3642,138 @@
         }
     }
 
+    /* ========= v13: /api/repo LRU Prefetch, Seen & Detail Health ========= */
+    function isSaveDataOrSlowNet() {
+        const conn = navigator.connection || navigator.mozConnection || navigator.webkitConnection;
+        if (!conn) return false;
+        if (conn.saveData) return true;
+        return conn.effectiveType === '2g' || conn.effectiveType === 'slow-2g';
+    }
+
+    function fetchRepoDetailCached(owner, repoName, { isPrefetch = false } = {}) {
+        if (!owner || !repoName) return Promise.resolve(null);
+        const key = `${owner}/${repoName}`;
+        const hit = repoMemCache.get(key);
+        if (hit && Date.now() - hit.ts < REPO_CACHE_TTL) {
+            repoMemCache.delete(key);
+            repoMemCache.set(key, hit);
+            return Promise.resolve(hit.data);
+        }
+        if (hit) repoMemCache.delete(key);
+
+        if (repoInFlight.has(key)) return repoInFlight.get(key);
+        if (isPrefetch && (repoPrefetchActive >= 2 || isSaveDataOrSlowNet())) {
+            return Promise.resolve(null);
+        }
+
+        if (isPrefetch) repoPrefetchActive += 1;
+        const p = fetch(`/api/repo?owner=${encodeURIComponent(owner)}&repo=${encodeURIComponent(repoName)}`, { headers: ghReadHeaders() })
+            .then(async (r) => {
+                if (!r.ok) throw new Error(`HTTP ${r.status}`);
+                const data = await r.json();
+                if (repoMemCache.size >= REPO_CACHE_MAX) {
+                    const oldestKey = repoMemCache.keys().next().value;
+                    if (oldestKey !== undefined) repoMemCache.delete(oldestKey);
+                }
+                repoMemCache.set(key, { data, ts: Date.now() });
+                return data;
+            })
+            .catch((err) => {
+                if (isPrefetch) return null;
+                throw err;
+            })
+            .finally(() => {
+                repoInFlight.delete(key);
+                if (isPrefetch) repoPrefetchActive = Math.max(0, repoPrefetchActive - 1);
+            });
+
+        repoInFlight.set(key, p);
+        return p;
+    }
+
+    function markRepoSeen(fullName) {
+        if (!fullName) return;
+        state.seen[fullName] = Date.now();
+        const keys = Object.keys(state.seen);
+        if (keys.length > 500) {
+            const sorted = keys.sort((a, b) => (state.seen[a] || 0) - (state.seen[b] || 0));
+            for (let i = 0; i < 50 && i < sorted.length; i += 1) {
+                delete state.seen[sorted[i]];
+            }
+        }
+        try {
+            saveJson(KEYS.seen, state.seen);
+        } catch {
+            // ignore quota errors
+        }
+        updateCardInPlace(fullName);
+    }
+
+    function renderDetailHealthStrip(repo) {
+        const el = $('#detail-health-strip');
+        if (!el || !repo) return;
+        const parts = [];
+        const health = getRepoHealth(repo.pushedAt);
+        if (health) {
+            parts.push(`<span class="gn-health-pill ${health.level}"><span class="gn-health-dot ${health.level}" aria-hidden="true"></span><span>${escapeHtml(health.label)}</span></span>`);
+        }
+        if (repo.license) {
+            parts.push(`<span class="gn-license-pill">${escapeHtml(repo.license)}</span>`);
+        }
+        const tags = getRepoTags(repo.fullName);
+        for (const t of tags) {
+            parts.push(`<span class="gn-health-pill">${escapeHtml(t)}</span>`);
+        }
+        if (parts.length === 0) {
+            el.innerHTML = '';
+            el.classList.add('hidden');
+        } else {
+            el.innerHTML = parts.join('');
+            el.classList.remove('hidden');
+        }
+    }
+
+    async function copyWithButtonFeedback(btn, text, fallbackToastMsg) {
+        if (!btn || !text) return;
+        let ok = false;
+        try {
+            if (navigator.clipboard?.writeText) {
+                await navigator.clipboard.writeText(text);
+                ok = true;
+            }
+        } catch {
+            ok = false;
+        }
+        if (!ok) {
+            try {
+                const ta = document.createElement('textarea');
+                ta.value = text;
+                ta.style.position = 'fixed';
+                ta.style.opacity = '0';
+                document.body.appendChild(ta);
+                ta.select();
+                ok = document.execCommand('copy');
+                ta.remove();
+            } catch {
+                ok = false;
+            }
+        }
+        if (!ok) {
+            showToast('复制失败，请手动复制', { type: 'err' });
+            return;
+        }
+        if (!btn.dataset.origHtml) btn.dataset.origHtml = btn.innerHTML;
+        const checkSvg = '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+        btn.classList.add('copied');
+        btn.innerHTML = `${checkSvg}<span>已复制</span>`;
+        clearTimeout(btn._copyTimer);
+        btn._copyTimer = setTimeout(() => {
+            btn.classList.remove('copied');
+            if (btn.dataset.origHtml) btn.innerHTML = btn.dataset.origHtml;
+        }, 1600);
+        if (fallbackToastMsg) showToast(fallbackToastMsg, { type: 'ok', duration: 1600 });
+    }
+
     function openDetail(repo) {
         if (detailClosing) return;
         lastFocusBeforeDetail = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -3070,6 +3801,9 @@
         detailSaveBtn.classList.toggle('saved', isBookmarked);
         detailSaveBtn.setAttribute('aria-pressed', String(isBookmarked));
         syncDetailStarButton(repo.fullName);
+        renderDetailHealthStrip(repo);
+        const progressBar = $('#detail-progress-bar');
+        if (progressBar) progressBar.style.transform = 'scaleX(0)';
         $('#detail-readme-text').textContent = '加载中...';
         $('#qa-thread').innerHTML = `<p class="qa-empty">点快捷问题或在底部输入框提问，${escapeHtml(getActiveAiLabel())} 会用大白话回复。</p>`;
         $('#code-dir-list').innerHTML = '';
@@ -3078,6 +3812,13 @@
         $('#note-textarea').value = state.notes[repo.fullName]?.text || '';
         $('#note-save-status').textContent = state.notes[repo.fullName]?.text ? '已从本地恢复' : '仅保存在手机本地';
         $('#detail-scroll').scrollTop = 0;
+
+        clearTimeout(detailSeenTimer);
+        detailSeenTimer = setTimeout(() => {
+            if (state.activeRepo?.fullName === repo.fullName) {
+                markRepoSeen(repo.fullName);
+            }
+        }, 800);
 
         renderCarousel(repo, []);
         $('#detail-overlay').classList.remove('hidden');
@@ -3092,12 +3833,14 @@
             $('#detail-back')?.focus({ preventScroll: true });
         });
 
-        fetch(`/api/repo?owner=${encodeURIComponent(repo.author)}&repo=${encodeURIComponent(repo.name)}`, { headers: ghReadHeaders() })
-            .then((r) => r.json())
+        fetchRepoDetailCached(repo.author, repo.name, { isPrefetch: false })
             .then((data) => {
-                if (state.activeRepo?.fullName !== repo.fullName) return;
+                if (!data || state.activeRepo?.fullName !== repo.fullName) return;
                 if (Array.isArray(data.images) && data.images.length > 0) renderCarousel(repo, data.images);
                 $('#detail-readme-text').textContent = data.readmePreview || '（暂无 README）';
+                if (!repo.pushedAt && data.pushedAt) repo.pushedAt = data.pushedAt;
+                if (!repo.license && data.license) repo.license = data.license;
+                renderDetailHealthStrip(repo);
             })
             .catch(() => {
                 if (state.activeRepo?.fullName === repo.fullName) $('#detail-readme-text').textContent = '（README 预览加载失败）';
@@ -3108,6 +3851,7 @@
     }
 
     function closeDetail() {
+        clearTimeout(detailSeenTimer);
         if (detailClosing || !state.activeRepo) return;
         detailClosing = true;
         const w = Math.max(1, $('#app')?.clientWidth || window.innerWidth || 390);
@@ -3290,7 +4034,9 @@
         $('#saved-go-discover').addEventListener('click', () => goToPage(0));
 
         // 卡片点击与键盘打开（三页通用委托）
+        let longPressSuppressUntil = 0;
         $('#pager').addEventListener('click', (e) => {
+            if (Date.now() < longPressSuppressUntil) return;
             const target = e.target instanceof Element ? e.target : null;
             if (!target) return;
             const saveBtn = target.closest('[data-action="save"]');
@@ -3452,8 +4198,9 @@
             const btn = e.target.closest('.picker-opt[data-picker-val]');
             if (!btn || !state.pickerConfig) return;
             const val = btn.dataset.pickerVal;
-            const cb = state.pickerConfig.onSelect;
-            closeSheet('picker-sheet');
+            const cfg = state.pickerConfig;
+            const cb = cfg.onSelect;
+            if (!cfg.keepOpen) closeSheet('picker-sheet');
             cb?.(val);
         });
         $('#btn-test-key').addEventListener('click', () => saveAiProfile({ testFirst: true }));
@@ -3630,6 +4377,161 @@
             showToast('已清理 AI 缓存');
         });
 
+        // ===== v13: 发现页「未看」轻开关 =====
+        const unseenBtn = $('#discover-unseen-btn');
+        if (unseenBtn) {
+            unseenBtn.classList.toggle('active', state.hideSeen);
+            unseenBtn.setAttribute('aria-pressed', String(state.hideSeen));
+            unseenBtn.addEventListener('click', () => {
+                state.hideSeen = !state.hideSeen;
+                try { localStorage.setItem(KEYS.hideSeen, state.hideSeen ? '1' : '0'); } catch { /* noop */ }
+                unseenBtn.classList.toggle('active', state.hideSeen);
+                unseenBtn.setAttribute('aria-pressed', String(state.hideSeen));
+                renderDiscoverFromCache();
+                showToast(state.hideSeen ? '已开启：仅看未读项目' : '已显示全部项目', { type: 'info', duration: 1600 });
+            });
+        }
+
+        // ===== v13: 收藏页搜索 + 标签筛选 + 安全备份 =====
+        const savedSearchInput = $('#saved-search-input');
+        const savedSearchClear = $('#saved-search-clear');
+        if (savedSearchInput) {
+            savedSearchInput.addEventListener('input', () => {
+                const val = savedSearchInput.value;
+                savedSearchClear?.classList.toggle('hidden', !val);
+                clearTimeout(savedSearchTimer);
+                savedSearchTimer = setTimeout(() => {
+                    state.savedSearchQuery = val;
+                    applySavedFiltersAndRender();
+                }, 150);
+            });
+        }
+        savedSearchClear?.addEventListener('click', () => {
+            clearTimeout(savedSearchTimer);
+            if (savedSearchInput) savedSearchInput.value = '';
+            savedSearchClear.classList.add('hidden');
+            state.savedSearchQuery = '';
+            applySavedFiltersAndRender();
+            savedSearchInput?.focus();
+        });
+        $('#saved-filter-reset')?.addEventListener('click', () => {
+            clearTimeout(savedSearchTimer);
+            if (savedSearchInput) savedSearchInput.value = '';
+            savedSearchClear?.classList.add('hidden');
+            state.savedSearchQuery = '';
+            state.savedActiveTag = 'all';
+            renderSavedTagBar();
+            applySavedFiltersAndRender();
+        });
+        $('#saved-tag-bar')?.addEventListener('click', (e) => {
+            const chip = e.target.closest('.gn-tag-chip[data-saved-tag]');
+            if (!chip) return;
+            const tag = chip.dataset.savedTag;
+            if (tag === '__add__') {
+                openCreateGlobalTagPicker();
+                return;
+            }
+            state.savedActiveTag = state.savedActiveTag === tag && tag !== 'all' ? 'all' : tag;
+            renderSavedTagBar();
+            applySavedFiltersAndRender();
+        });
+        $('#saved-backup-btn')?.addEventListener('click', openBackupPicker);
+        $('#backup-import-input')?.addEventListener('change', (e) => {
+            const file = e.target.files?.[0];
+            if (file) handleBackupImportFile(file);
+            e.target.value = '';
+        });
+
+        // ===== v13: 详情页 2px 阅读进度 Hairline + 3 格快捷动作 =====
+        const detailScrollEl = $('#detail-scroll');
+        const detailProgressBar = $('#detail-progress-bar');
+        if (detailScrollEl && detailProgressBar) {
+            detailScrollEl.addEventListener('scroll', () => {
+                if (detailProgressRaf) return;
+                detailProgressRaf = requestAnimationFrame(() => {
+                    detailProgressRaf = 0;
+                    const maxScroll = Math.max(0, detailScrollEl.scrollHeight - detailScrollEl.clientHeight);
+                    const ratio = maxScroll > 0 ? Math.min(1, Math.max(0, detailScrollEl.scrollTop / maxScroll)) : 0;
+                    detailProgressBar.style.transform = `scaleX(${ratio.toFixed(4)})`;
+                });
+            }, { passive: true });
+        }
+        $('#detail-copy-clone')?.addEventListener('click', (e) => {
+            const repo = state.activeRepo;
+            if (!repo) return;
+            const cmd = `git clone https://github.com/${repo.fullName}.git`;
+            copyWithButtonFeedback(e.currentTarget, cmd);
+        });
+        $('#detail-copy-md')?.addEventListener('click', (e) => {
+            const repo = state.activeRepo;
+            if (!repo) return;
+            const cardAi = state.cardCache[repo.fullName];
+            const title = cardAi?.xhsTitle || repo.name;
+            const summary = cardAi?.hook || repo.description || '';
+            const md = `### [${title}](https://github.com/${repo.fullName})\n- 仓库：\`${repo.fullName}\`（★ ${repo.stars || '0'}）\n${summary ? `- 亮点：${summary}\n` : ''}`;
+            copyWithButtonFeedback(e.currentTarget, md);
+        });
+        $('#detail-tag-btn')?.addEventListener('click', () => {
+            if (state.activeRepo) openTagPickerForRepo(state.activeRepo);
+        });
+
+        // ===== v13: #pager pointerdown 65ms+8px 防误触预取 & 长按打标签 =====
+        const pagerEl = $('#pager');
+        if (pagerEl) {
+            let pfTimer = null;
+            let lpTimer = null;
+            let pfPid = null;
+            let pfStartX = 0;
+            let pfStartY = 0;
+            const cancelCardPointerTimers = () => {
+                clearTimeout(pfTimer);
+                clearTimeout(lpTimer);
+                pfTimer = null;
+                lpTimer = null;
+                pfPid = null;
+            };
+            pagerEl.addEventListener('pointerdown', (e) => {
+                if (!e.isPrimary) return;
+                if (e.pointerType === 'mouse' && e.button !== 0) return;
+                const target = e.target;
+                if (!(target instanceof Element)) return;
+                if (target.closest('button, a, input, textarea, select')) return;
+                const card = target.closest('.note-card[data-fullname]');
+                if (!card) return;
+                const fullName = card.dataset.fullname;
+                const repo = findRepoByFullName(fullName);
+                if (!repo) return;
+
+                cancelCardPointerTimers();
+                pfPid = e.pointerId;
+                pfStartX = e.clientX;
+                pfStartY = e.clientY;
+                pfTimer = setTimeout(() => {
+                    pfTimer = null;
+                    if (repo.author && repo.name) {
+                        fetchRepoDetailCached(repo.author, repo.name, { isPrefetch: true });
+                    }
+                }, 65);
+                lpTimer = setTimeout(() => {
+                    lpTimer = null;
+                    if (!state.activeRepo && !isAnySheetOpen()) {
+                        longPressSuppressUntil = Date.now() + 480;
+                        openTagPickerForRepo(repo);
+                    }
+                }, 520);
+            }, { passive: true });
+            pagerEl.addEventListener('pointermove', (e) => {
+                if (e.pointerId !== pfPid) return;
+                if (Math.hypot(e.clientX - pfStartX, e.clientY - pfStartY) > 8) {
+                    cancelCardPointerTimers();
+                }
+            }, { passive: true });
+            pagerEl.addEventListener('pointerup', (e) => {
+                if (e.pointerId === pfPid) cancelCardPointerTimers();
+            }, { passive: true });
+            pagerEl.addEventListener('pointercancel', cancelCardPointerTimers, { passive: true });
+        }
+
         window.addEventListener('resize', () => {
             const x = -state.pageIndex * getPagerWidth();
             pagerSpring.set(x);
@@ -3666,6 +4568,8 @@
     function init() {
         applyTheme();
         bindEvents();
+        syncSavedFilterBarVisibility();
+        renderSavedTagBar();
         setupPressSurface();
         setupPagerSwipe();
         setupDockScrubbing();

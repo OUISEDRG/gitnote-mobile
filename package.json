@@ -1,0 +1,17 @@
+{
+  "name": "gitnote-mobile",
+  "version": "1.0.0",
+  "description": "开源小红书 · 手机移动端 GitHub 项目种草与 Gemini 白话解读 PWA",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0"
+  }
+}

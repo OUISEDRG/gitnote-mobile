@@ -1,0 +1,20 @@
+{
+  "name": "开源小红书 · GitNote",
+  "short_name": "GitNote",
+  "description": "像刷小红书一样在手机上刷 GitHub 开源项目，搭配 Gemini 免费 AI 白话解读",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#f5f6f8",
+  "theme_color": "#ffffff",
+  "lang": "zh-CN",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

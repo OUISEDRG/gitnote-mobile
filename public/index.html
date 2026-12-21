@@ -1,0 +1,683 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="light" data-accent="monochrome">
+<head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <title>开源小红书 · GitNote</title>
+    <meta name="description" content="参考 FlClash prism_ui 的极简液态玻璃与弹簧交互，像刷小红书一样在手机上刷 GitHub 热门项目。" />
+    <meta name="theme-color" content="#f2f2f7" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="GitNote" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+    <link rel="apple-touch-icon" href="/icon.svg" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <script>
+        (function () {
+            try {
+                var mode = localStorage.getItem('gitnote_theme_mode') || 'system';
+                var accent = localStorage.getItem('gitnote_accent') || 'monochrome';
+                var allowed = { monochrome: 1, ocean: 1, sage: 1, iris: 1, crimson: 1 };
+                if (!allowed[accent]) accent = 'monochrome';
+                var pureBlack = localStorage.getItem('gitnote_pure_black') === '1';
+                var dark = mode === 'dark' || (mode === 'system' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+                var html = document.documentElement;
+                html.setAttribute('data-theme', dark ? 'dark' : 'light');
+                html.setAttribute('data-accent', accent);
+                html.setAttribute('data-pure-black', pureBlack ? 'true' : 'false');
+                var meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) meta.setAttribute('content', dark ? (pureBlack ? '#000000' : '#0c0c0e') : '#f2f2f7');
+            } catch (e) {}
+        })();
+    </script>
+    <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+    <div id="app" class="app-shell">
+        <!-- 主视图：发现 / 最新 / 分类 / 热搜 -->
+        <div id="view-feed" class="view active">
+            <header class="top-header">
+                <div class="top-tabs" id="top-tabs" role="tablist" aria-label="频道切换">
+                    <span class="seg-thumb" id="top-tabs-thumb" aria-hidden="true"></span>
+                    <button class="top-tab active" data-channel="discover" role="tab" type="button">发现</button>
+                    <button class="top-tab" data-channel="latest" role="tab" type="button">最新</button>
+                    <button class="top-tab" data-channel="topics" role="tab" type="button">分类</button>
+                    <button class="top-tab" data-channel="search" role="tab" type="button">热搜</button>
+                </div>
+                <button id="ai-status-pill" class="ai-pill" type="button" aria-label="AI 配置状态">
+                    <span class="ai-dot"></span>
+                    <span id="ai-pill-text">Gemini</span>
+                </button>
+            </header>
+
+            <!-- 发现频道筛选条 -->
+            <div id="bar-discover" class="filter-panel">
+                <div class="pill-scroll" id="since-pills">
+                    <button class="chip chip-primary active" data-since="daily" type="button">今日飙升</button>
+                    <button class="chip chip-primary" data-since="weekly" type="button">本周热榜</button>
+                    <button class="chip chip-primary" data-since="monthly" type="button">本月精选</button>
+                    <span class="chip-divider"></span>
+                    <button class="chip active" data-lang="" type="button">全部</button>
+                    <button class="chip" data-lang="python" type="button">Python</button>
+                    <button class="chip" data-lang="typescript" type="button">TypeScript</button>
+                    <button class="chip" data-lang="javascript" type="button">JavaScript</button>
+                    <button class="chip" data-lang="rust" type="button">Rust</button>
+                    <button class="chip" data-lang="go" type="button">Go</button>
+                    <button class="chip" data-lang="swift" type="button">Swift</button>
+                    <button class="chip" data-lang="kotlin" type="button">Kotlin</button>
+                    <button class="chip" data-lang="java" type="button">Java</button>
+                    <button class="chip" data-lang="c++" type="button">C++</button>
+                </div>
+            </div>
+
+            <!-- 最新频道筛选条 -->
+            <div id="bar-latest" class="filter-panel hidden">
+                <div class="pill-scroll" id="latest-lang-pills">
+                    <button class="chip chip-primary active" data-lang="" type="button">全部最新</button>
+                    <button class="chip" data-lang="python" type="button">Python</button>
+                    <button class="chip" data-lang="typescript" type="button">TypeScript</button>
+                    <button class="chip" data-lang="javascript" type="button">JavaScript</button>
+                    <button class="chip" data-lang="swift" type="button">Swift</button>
+                    <button class="chip" data-lang="kotlin" type="button">Kotlin</button>
+                    <button class="chip" data-lang="rust" type="button">Rust</button>
+                    <button class="chip" data-lang="go" type="button">Go</button>
+                </div>
+            </div>
+
+            <!-- 分类频道筛选条 -->
+            <div id="bar-topics" class="filter-panel hidden">
+                <div class="pill-scroll" id="topic-pills">
+                    <button class="chip active" data-topic-label="AI Agent" data-q="ai agent" type="button">AI Agent</button>
+                    <button class="chip" data-topic-label="效率神器" data-q="productivity tool" type="button">效率神器</button>
+                    <button class="chip" data-topic-label="手机好软" data-q="flutter OR android OR ios app" type="button">手机好软</button>
+                    <button class="chip" data-topic-label="本地大模型" data-q="ollama OR local llm" type="button">本地大模型</button>
+                    <button class="chip" data-topic-label="前端视觉" data-q="tailwind ui components" type="button">前端视觉</button>
+                    <button class="chip" data-topic-label="音视频AI" data-q="whisper OR video ai" type="button">音视频AI</button>
+                    <button class="chip" data-topic-label="开源游戏" data-topic="game" type="button">开源游戏</button>
+                    <button class="chip" data-topic-label="学习资料" data-q="awesome tutorial chinese" type="button">学习资料</button>
+                    <button class="chip" data-topic-label="爬虫工具" data-q="crawler scraper" type="button">爬虫工具</button>
+                    <button class="chip" data-topic-label="CLI神器" data-topic="cli" type="button">CLI神器</button>
+                </div>
+            </div>
+
+            <!-- 热搜频道搜索框 -->
+            <div id="bar-search" class="filter-panel hidden">
+                <form id="search-form" class="search-row">
+                    <div class="search-input-wrap">
+                        <svg class="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                            <circle cx="11" cy="11" r="7"></circle>
+                            <path d="M20 20l-3.5-3.5"></path>
+                        </svg>
+                        <input id="search-input" type="search" placeholder="搜索 GitHub 项目或中文关键词..." autocomplete="off" enterkeyhint="search" />
+                        <button id="search-clear" class="search-clear hidden" type="button" aria-label="清空">×</button>
+                    </div>
+                    <button class="search-btn" type="submit">搜索</button>
+                </form>
+                <div class="pill-scroll hot-keywords" id="hot-keywords">
+                    <button class="chip" type="button" data-kw="Claude Code">Claude Code</button>
+                    <button class="chip" type="button" data-kw="MCP">MCP</button>
+                    <button class="chip" type="button" data-kw="DeepSeek">DeepSeek</button>
+                    <button class="chip" type="button" data-kw="Ollama">Ollama</button>
+                    <button class="chip" type="button" data-kw="FlClash">FlClash</button>
+                    <button class="chip" type="button" data-kw="Flutter">Flutter</button>
+                    <button class="chip" type="button" data-kw="小红书">小红书</button>
+                    <button class="chip" type="button" data-kw="Whisper">Whisper</button>
+                </div>
+            </div>
+
+            <!-- 瀑布流主滚动区 -->
+            <main id="feed-scroll" class="scroll-area">
+                <!-- 未接入 Gemini 极简提示条 -->
+                <div id="setup-banner" class="setup-banner hidden">
+                    <span class="setup-banner-text">接入免费 Gemini Key，标题与详情自动译成人话</span>
+                    <button id="setup-banner-btn" class="setup-banner-btn" type="button">配置</button>
+                    <button id="setup-banner-close" class="setup-banner-close" type="button" aria-label="关闭">×</button>
+                </div>
+
+                <div id="feed-meta" class="feed-meta">
+                    <span id="feed-meta-text">正在加载今日飙升...</span>
+                    <button id="feed-translate-btn" class="translate-batch-btn" type="button">AI 译标题</button>
+                </div>
+
+                <div id="feed-error" class="state-card hidden">
+                    <p id="feed-error-text">加载失败，请稍后重试</p>
+                    <button id="feed-retry-btn" class="btn-primary-sm" type="button">重新加载</button>
+                </div>
+
+                <div class="masonry" id="feed-masonry">
+                    <div class="masonry-col" id="feed-left"></div>
+                    <div class="masonry-col" id="feed-right"></div>
+                </div>
+
+                <div id="feed-footer" class="feed-footer">
+                    <div id="feed-loading-more" class="feed-loading-more hidden">
+                        <span class="mini-spinner"></span>
+                        <span>正在加载更多...</span>
+                    </div>
+                    <div id="feed-more-error" class="feed-more-error hidden">
+                        <span id="feed-more-error-text">加载下一页失败</span>
+                        <button id="feed-more-retry" class="btn-ghost-xs" type="button">重试</button>
+                    </div>
+                    <button id="btn-load-more" class="btn-ghost hidden" type="button">加载更多</button>
+                    <p id="feed-end-text" class="feed-end-text hidden">已到底部</p>
+                    <div id="feed-sentinel" class="feed-sentinel" aria-hidden="true"></div>
+                </div>
+            </main>
+        </div>
+
+        <!-- 收藏与 GitHub 仓库同步视图 -->
+        <div id="view-saved" class="view">
+            <header class="simple-header">
+                <h1>收藏与仓库</h1>
+                <div class="header-actions">
+                    <button id="saved-refresh-btn" class="btn-ghost-xs" type="button">刷新</button>
+                    <span id="saved-count" class="header-count">0 项</span>
+                </div>
+            </header>
+            <div class="saved-tabs-wrap">
+                <div class="seg-track seg-4" id="saved-tabs" role="tablist">
+                    <span class="seg-thumb" id="saved-tabs-thumb" aria-hidden="true"></span>
+                    <button class="seg-btn" data-stab="starred" role="tab" type="button">Stars</button>
+                    <button class="seg-btn" data-stab="repos" role="tab" type="button">仓库</button>
+                    <button class="seg-btn" data-stab="following" role="tab" type="button">关注</button>
+                    <button class="seg-btn active" data-stab="local" role="tab" type="button">收藏</button>
+                </div>
+            </div>
+            <main id="saved-scroll" class="scroll-area">
+                <div id="saved-meta" class="feed-meta hidden">
+                    <span id="saved-meta-text">已同步 0 项</span>
+                    <button id="saved-translate-btn" class="translate-batch-btn" type="button">AI 译标题</button>
+                </div>
+
+                <div id="saved-connect-cta" class="state-card hidden">
+                    <h3>连接 GitHub 账号</h3>
+                    <p>登录后同步你的 Stars、个人仓库（含私有）及关注动态</p>
+                    <button id="saved-go-github" class="btn-primary-sm" type="button">去连接</button>
+                </div>
+
+                <div id="saved-empty" class="state-card hidden">
+                    <h3 id="saved-empty-title">暂无收藏</h3>
+                    <p id="saved-empty-desc">在发现页点爱心即可收藏到这里</p>
+                    <button id="saved-go-discover" class="btn-primary-sm" type="button">去发现</button>
+                </div>
+
+                <div class="masonry" id="saved-masonry">
+                    <div class="masonry-col" id="saved-left"></div>
+                    <div class="masonry-col" id="saved-right"></div>
+                </div>
+
+                <div id="saved-footer" class="feed-footer">
+                    <div id="saved-loading-more" class="feed-loading-more hidden">
+                        <span class="mini-spinner"></span>
+                        <span>同步中...</span>
+                    </div>
+                    <div id="saved-more-error" class="feed-more-error hidden">
+                        <span id="saved-more-error-text">同步失败</span>
+                        <button id="saved-more-retry" class="btn-ghost-xs" type="button">重试</button>
+                    </div>
+                    <p id="saved-end-text" class="feed-end-text hidden">已全部同步</p>
+                    <div id="saved-sentinel" class="feed-sentinel" aria-hidden="true"></div>
+                </div>
+            </main>
+        </div>
+
+        <!-- 我的（FlClash prism_ui 极简仪表盘） -->
+        <div id="view-profile" class="view">
+            <header class="profile-topbar">
+                <h1>我的</h1>
+            </header>
+            <main class="scroll-area profile-scroll">
+                <!-- 账号与统计 -->
+                <section class="me-hero">
+                    <div class="me-hero-top">
+                        <div class="me-avatar-wrap">
+                            <img id="profile-avatar-img" class="me-avatar-img hidden" src="" alt="" />
+                            <div id="profile-avatar-monogram" class="me-avatar-monogram">G</div>
+                        </div>
+                        <div class="me-identity">
+                            <h2 id="profile-display-name">开源小红书</h2>
+                            <p id="profile-subtitle">极简 GitHub 发现与 AI 解读</p>
+                        </div>
+                    </div>
+                    <div class="me-stats">
+                        <button class="me-stat" type="button" data-stat-jump="local">
+                            <strong id="stat-bookmarks">0</strong>
+                            <span>收藏</span>
+                        </button>
+                        <button class="me-stat" type="button" data-stat-jump="local">
+                            <strong id="stat-notes">0</strong>
+                            <span>笔记</span>
+                        </button>
+                        <button class="me-stat" type="button" data-stat-jump="repos">
+                            <strong id="stat-gh-repos">—</strong>
+                            <span id="stat-gh-label">仓库</span>
+                        </button>
+                    </div>
+                </section>
+
+                <!-- 2 列 Bento 状态卡片 -->
+                <section class="bento-grid">
+                    <button id="row-github" class="bento-card" type="button">
+                        <div class="bento-head">
+                            <span class="me-icon me-icon-dark" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M12 2C6.48 2 2 6.58 2 12.26c0 4.53 2.87 8.37 6.84 9.73.5.1.68-.22.68-.49 0-.24-.01-.88-.01-1.72-2.78.62-3.37-1.37-3.37-1.37-.45-1.18-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.9 1.57 2.35 1.12 2.92.85.09-.66.35-1.12.64-1.37-2.22-.26-4.56-1.14-4.56-5.08 0-1.12.39-2.04 1.03-2.76-.1-.26-.45-1.31.1-2.72 0 0 .84-.28 2.75 1.05a9.3 9.3 0 0 1 5 0c1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.46.1 2.72.64.72 1.03 1.64 1.03 2.76 0 3.95-2.34 4.82-4.57 5.07.36.32.68.94.68 1.9 0 1.37-.01 2.48-.01 2.82 0 .27.18.6.69.49A10.02 10.02 0 0 0 22 12.26C22 6.58 17.52 2 12 2z"/>
+                                </svg>
+                            </span>
+                            <span id="row-gh-badge" class="me-badge">未连接</span>
+                        </div>
+                        <strong class="bento-title">GitHub</strong>
+                        <span id="bento-gh-sub" class="bento-sub">同步 Stars 与仓库</span>
+                    </button>
+
+                    <button id="row-gemini" class="bento-card" type="button">
+                        <div class="bento-head">
+                            <span class="me-icon me-icon-accent" aria-hidden="true">
+                                <svg viewBox="0 0 24 24" fill="currentColor">
+                                    <path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6L12 2z"/>
+                                </svg>
+                            </span>
+                            <span id="row-gemini-badge" class="me-badge">去配置</span>
+                        </div>
+                        <strong class="bento-title">Gemini AI</strong>
+                        <span id="bento-gemini-sub" class="bento-sub">免费 Key 白话解读</span>
+                    </button>
+                </section>
+
+                <!-- 外观与主题（FlClash prism_ui） -->
+                <section class="me-group">
+                    <div class="me-section-row">
+                        <div class="me-label-line">
+                            <span class="me-row-title">外观模式</span>
+                            <span id="theme-mode-label" class="me-value">跟随系统</span>
+                        </div>
+                        <div class="seg-track seg-3" id="theme-mode-group" role="group" aria-label="外观模式">
+                            <span class="seg-thumb" id="theme-mode-thumb" aria-hidden="true"></span>
+                            <button class="seg-btn" type="button" data-theme-mode="light">浅色</button>
+                            <button class="seg-btn" type="button" data-theme-mode="dark">深色</button>
+                            <button class="seg-btn" type="button" data-theme-mode="system">自动</button>
+                        </div>
+                    </div>
+
+                    <div class="me-row me-row-static">
+                        <span class="me-row-title">纯黑深色 (OLED)</span>
+                        <label class="switch">
+                            <input id="pure-black-toggle" type="checkbox" />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <div class="me-section-row">
+                        <div class="me-label-line">
+                            <span class="me-row-title">主题色调</span>
+                            <span id="accent-name-label" class="me-value">极简石墨</span>
+                        </div>
+                        <div class="accent-swatches" id="accent-swatches" role="group" aria-label="主题色调">
+                            <button type="button" class="swatch swatch-monochrome active" data-accent-pick="monochrome" data-label="极简石墨" aria-label="极简石墨"></button>
+                            <button type="button" class="swatch swatch-ocean" data-accent-pick="ocean" data-label="冰川蓝" aria-label="冰川蓝"></button>
+                            <button type="button" class="swatch swatch-sage" data-accent-pick="sage" data-label="雾霭绿" aria-label="雾霭绿"></button>
+                            <button type="button" class="swatch swatch-iris" data-accent-pick="iris" data-label="柔雾紫" aria-label="柔雾紫"></button>
+                            <button type="button" class="swatch swatch-crimson" data-accent-pick="crimson" data-label="绯红" aria-label="绯红"></button>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- 功能设置组 -->
+                <section class="me-group">
+                    <div class="me-row me-row-static">
+                        <span class="me-row-title">自动译标题</span>
+                        <label class="switch">
+                            <input id="auto-translate-toggle" type="checkbox" checked />
+                            <span class="slider"></span>
+                        </label>
+                    </div>
+
+                    <button id="row-mobile" class="me-row" type="button">
+                        <span class="me-row-title">手机访问与安装</span>
+                        <span class="me-value">添加到桌面</span>
+                        <svg class="me-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M9 18l6-6-6-6"/></svg>
+                    </button>
+
+                    <div class="me-row me-row-static">
+                        <span class="me-row-title">本地缓存</span>
+                        <span id="cache-stats" class="me-value">0 项</span>
+                        <button id="btn-clear-cache" class="me-mini-btn" type="button">清理</button>
+                    </div>
+                </section>
+
+                <p class="me-footer">GitNote · Prism UI · v6</p>
+            </main>
+        </div>
+
+        <!-- FlClash prism_ui 悬浮液态玻璃导航坞 + 独立悬浮圆形 + 键 -->
+        <div class="dock-shell" aria-label="底部导航">
+            <nav class="liquid-dock" id="liquid-dock">
+                <span class="dock-lens" id="dock-lens" aria-hidden="true"></span>
+                <button class="dock-item active" data-nav="discover" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round">
+                        <path d="M3.5 10.6L12 3.5l8.5 7.1V19a1.5 1.5 0 0 1-1.5 1.5h-4.5v-5.5h-5v5.5H5A1.5 1.5 0 0 1 3.5 19v-8.4z"/>
+                    </svg>
+                    <span>发现</span>
+                </button>
+                <button class="dock-item" data-nav="search" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round">
+                        <circle cx="11" cy="11" r="6.8"/>
+                        <path d="M19.8 19.8l-3.6-3.6"/>
+                    </svg>
+                    <span>搜索</span>
+                </button>
+                <button class="dock-item" data-nav="saved" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round">
+                        <path d="M12 20l-1.2-1.1C5.7 14.3 2.5 11.4 2.5 7.8 2.5 5 4.7 2.8 7.5 2.8c1.6 0 3.1.8 4.5 2 1.4-1.2 2.9-2 4.5-2 2.8 0 5 2.2 5 5 0 3.6-3.2 6.5-8.3 11.1L12 20z"/>
+                    </svg>
+                    <span>收藏</span>
+                </button>
+                <button class="dock-item" data-nav="profile" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linecap="round">
+                        <circle cx="12" cy="8.2" r="3.8"/>
+                        <path d="M4.5 19.8c0-3.6 3.4-6.1 7.5-6.1s7.5 2.5 7.5 6.1"/>
+                    </svg>
+                    <span>我的</span>
+                </button>
+            </nav>
+            <button id="nav-add-btn" class="dock-fab" type="button" aria-label="粘贴 GitHub 链接直接解读">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round">
+                    <path d="M12 5v14M5 12h14"/>
+                </svg>
+            </button>
+        </div>
+
+        <!-- 底部抽屉 1：GitHub 账号 -->
+        <div id="gh-sheet" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="GitHub 账号">
+            <div class="modal-sheet sheet-tall">
+                <div class="modal-handle"></div>
+                <div class="modal-head">
+                    <h3>GitHub 账号</h3>
+                    <button class="modal-close" data-close-sheet="gh-sheet" type="button" aria-label="关闭">×</button>
+                </div>
+
+                <div id="gh-connected-box" class="hidden">
+                    <div class="gh-connected-card">
+                        <img id="gh-connected-avatar" src="" alt="" />
+                        <div class="gh-connected-info">
+                            <strong id="gh-connected-name">@user</strong>
+                            <span id="gh-connected-mode">已连接</span>
+                        </div>
+                    </div>
+                    <div class="gh-stats-row">
+                        <div><strong id="gh-stat-repos">0</strong><span>公开仓库</span></div>
+                        <div><strong id="gh-stat-following">0</strong><span>关注</span></div>
+                        <div><strong id="gh-stat-followers">0</strong><span>粉丝</span></div>
+                    </div>
+                    <p id="gh-quota-note" class="micro-note sheet-note"></p>
+                    <div class="btn-row">
+                        <button id="gh-jump-stars" class="btn-primary" type="button">查看 Stars 与仓库</button>
+                        <button id="gh-logout-btn" class="btn-ghost-sm" type="button">退出</button>
+                    </div>
+                </div>
+
+                <div id="gh-login-box">
+                    <div class="gh-mode-tabs">
+                        <button class="gh-mode-tab active" data-ghmode="token" type="button">快捷授权</button>
+                        <button class="gh-mode-tab" data-ghmode="username" type="button">输用户名</button>
+                        <button class="gh-mode-tab" data-ghmode="device" type="button">设备码</button>
+                    </div>
+
+                    <div id="gh-panel-token" class="gh-panel">
+                        <p class="modal-desc">同步 <strong>全部 Stars、个人仓库（含私有）及关注动态</strong>，支持双向 Star，限额提升至 <strong>5,000 次/小时</strong>。</p>
+                        <a class="btn-outline-tonal" href="https://github.com/settings/tokens/new?description=GitNote&scopes=public_repo,read:user" target="_blank" rel="noopener noreferrer">
+                            1. 打开 GitHub 一键生成授权码 ↗
+                        </a>
+                        <div class="key-input-row">
+                            <input id="gh-token-input" type="password" placeholder="2. 粘贴 ghp_... 或 github_pat_..." autocomplete="off" spellcheck="false" />
+                            <button id="toggle-gh-token-vis" class="icon-btn" type="button">显示</button>
+                        </div>
+                        <p class="micro-note">想同步私有仓库可在 GitHub 页面额外勾选 <code>repo</code>。仅保存在手机本地。</p>
+                        <button id="btn-gh-token-login" class="btn-primary modal-submit" type="button">登录并同步</button>
+                    </div>
+
+                    <div id="gh-panel-username" class="gh-panel hidden">
+                        <p class="modal-desc">无需授权码，输入用户名 <strong>3 秒同步</strong> 公开 Stars、公开仓库和关注动态（只读）。</p>
+                        <input id="gh-username-input" class="modal-input" type="text" placeholder="输入 GitHub 用户名，如 zhulin025" autocomplete="off" spellcheck="false" />
+                        <button id="btn-gh-username-login" class="btn-primary modal-submit" type="button">同步公开数据</button>
+                    </div>
+
+                    <div id="gh-panel-device" class="gh-panel hidden">
+                        <p class="modal-desc">与 <code>zhulin025/GitBook</code> 同款 8 位短码登录，需自建 GitHub OAuth App 并开启 Device Flow。</p>
+                        <input id="gh-client-id-input" class="modal-input" type="text" placeholder="填入 OAuth App Client ID（可选配 .env）" autocomplete="off" spellcheck="false" />
+                        <button id="btn-gh-device-start" class="btn-primary modal-submit" type="button">获取 8 位设备码</button>
+                        <div id="gh-device-box" class="device-code-card hidden">
+                            <span>在 GitHub 输入设备码完成授权：</span>
+                            <code id="gh-device-code">---- ----</code>
+                            <div class="btn-row">
+                                <button id="gh-device-copy" class="btn-ghost-sm" type="button">复制代码</button>
+                                <a id="gh-device-link" class="btn-outline-tonal compact" href="https://github.com/login/device" target="_blank" rel="noopener noreferrer">打开授权页 ↗</a>
+                            </div>
+                            <p id="gh-device-status" class="micro-note">等待授权中...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <div id="gh-auth-result" class="status-banner hidden"></div>
+            </div>
+        </div>
+
+        <!-- 底部抽屉 2：Gemini AI 设置 -->
+        <div id="gemini-sheet" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Gemini AI 设置">
+            <div class="modal-sheet sheet-tall">
+                <div class="modal-handle"></div>
+                <div class="modal-head">
+                    <h3>Gemini AI 设置</h3>
+                    <button class="modal-close" data-close-sheet="gemini-sheet" type="button" aria-label="关闭">×</button>
+                </div>
+                <p class="modal-desc">网页版会员额度不与 API 互通，请使用 Google AI Studio <strong>免费层级 Key（无需绑卡）</strong>，仅存手机本地。</p>
+                <a class="btn-outline-tonal full-w" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">
+                    打开 Google AI Studio 领免费 Key ↗
+                </a>
+                <div class="key-input-row">
+                    <input id="api-key-input" type="password" placeholder="粘贴 AIza... 开头的 Key" autocomplete="off" spellcheck="false" />
+                    <button id="toggle-key-vis" class="icon-btn" type="button">显示</button>
+                </div>
+                <div class="btn-row">
+                    <button id="btn-test-key" class="btn-primary" type="button">测试连接 & 自动选模型</button>
+                    <button id="btn-clear-key" class="btn-ghost-sm" type="button">清除</button>
+                </div>
+                <div id="key-test-result" class="status-banner hidden"></div>
+                <label class="field-label" for="model-select">当前模型</label>
+                <select id="model-select" class="select-input">
+                    <option value="auto">自动优选（推荐：最新 Flash-Lite / Flash）</option>
+                </select>
+            </div>
+        </div>
+
+        <!-- 底部抽屉 3：手机访问与安装 -->
+        <div id="mobile-sheet" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="手机访问与安装">
+            <div class="modal-sheet">
+                <div class="modal-handle"></div>
+                <div class="modal-head">
+                    <h3>手机访问与安装</h3>
+                    <button class="modal-close" data-close-sheet="mobile-sheet" type="button" aria-label="关闭">×</button>
+                </div>
+                <div id="network-urls-box" class="network-box">
+                    <p class="micro-note">正在读取地址...</p>
+                </div>
+                <div class="pwa-tips">
+                    <p><strong>iPhone (Safari)：</strong>底部「分享」→「添加到主屏幕」。</p>
+                    <p><strong>Android (Chrome)：</strong>右上角菜单 →「安装应用」。</p>
+                    <p><strong>出门 4G/5G：</strong>项目内置 Vercel 配置，免费部署即可免开电脑。</p>
+                </div>
+            </div>
+        </div>
+
+        <!-- 底部抽屉 4：+ 号粘贴 GitHub 链接 -->
+        <div id="add-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="导入 GitHub 项目">
+            <div class="modal-sheet">
+                <div class="modal-handle"></div>
+                <div class="modal-head">
+                    <h3>导入 GitHub 项目</h3>
+                    <button id="add-modal-close" class="modal-close" type="button" aria-label="关闭">×</button>
+                </div>
+                <p class="modal-desc">粘贴任意仓库链接或 <code>owner/repo</code>，直接看源码并让 Gemini 解读。</p>
+                <form id="add-repo-form">
+                    <input id="add-repo-input" class="modal-input" type="text" placeholder="https://github.com/owner/repo" autocomplete="off" spellcheck="false" />
+                    <div class="modal-examples">
+                        <span>快捷：</span>
+                        <button type="button" class="example-chip" data-repo="concord-net/FlClash">FlClash</button>
+                        <button type="button" class="example-chip" data-repo="zhulin025/GitBook">GitBook</button>
+                        <button type="button" class="example-chip" data-repo="LeaderOnePro/GitTok">GitTok</button>
+                    </div>
+                    <label class="modal-check">
+                        <input id="add-repo-bookmark" type="checkbox" checked />
+                        <span>同时加入「收藏」</span>
+                    </label>
+                    <div id="add-repo-error" class="status-banner err hidden"></div>
+                    <button id="add-repo-submit" class="btn-primary modal-submit" type="submit">打开并解读</button>
+                </form>
+            </div>
+        </div>
+
+        <!-- 详情全屏弹层（支持卡片 FLIP 展开 + 右滑跟手返回） -->
+        <div id="detail-overlay" class="detail-overlay hidden" role="dialog" aria-modal="true" aria-label="项目详情">
+            <div id="detail-scrim" class="detail-scrim" aria-hidden="true"></div>
+            <div id="detail-surface" class="detail-surface">
+                <header class="detail-header">
+                    <button id="detail-back" class="detail-back" type="button" aria-label="返回">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M15 18l-6-6 6-6"/>
+                        </svg>
+                    </button>
+                    <div class="detail-author">
+                        <img id="detail-avatar" src="" alt="" />
+                        <div class="detail-author-text">
+                            <strong id="detail-repo-name">owner/repo</strong>
+                            <span id="detail-author-meta">⭐ 0</span>
+                        </div>
+                    </div>
+                    <a id="detail-github-link" class="detail-gh-btn" href="#" target="_blank" rel="noopener noreferrer">GitHub</a>
+                </header>
+
+                <div id="detail-scroll" class="detail-scroll">
+                    <div class="carousel-wrap">
+                        <div id="detail-carousel" class="carousel"></div>
+                        <div id="carousel-counter" class="carousel-counter">1/1</div>
+                        <div id="carousel-dots" class="carousel-dots"></div>
+                    </div>
+
+                    <div class="detail-tabs-wrap">
+                        <div class="seg-track seg-4 detail-tabs" id="detail-tabs" role="tablist" aria-label="详情内容切换">
+                            <span class="seg-thumb" id="detail-tabs-thumb" aria-hidden="true"></span>
+                            <button class="seg-btn active" data-dtab="ai" role="tab" type="button">AI 解读</button>
+                            <button class="seg-btn" data-dtab="code" role="tab" type="button">源码</button>
+                            <button class="seg-btn" data-dtab="readme" role="tab" type="button">README</button>
+                            <button class="seg-btn" data-dtab="notes" role="tab" type="button">笔记</button>
+                        </div>
+                    </div>
+
+                    <div class="detail-body">
+                        <div id="tab-panel-ai" class="detail-panel">
+                            <div id="detail-ai-section"></div>
+                            <div class="section-divider"></div>
+                            <section class="qa-section">
+                                <div class="qa-header">
+                                    <h3>问问 Gemini</h3>
+                                    <span>结合 README 直接追问</span>
+                                </div>
+                                <div class="quick-q-chips" id="quick-q-chips">
+                                    <button type="button" data-q="小白怎么安装和使用这个项目？">怎么安装？</button>
+                                    <button type="button" data-q="这个项目完全免费吗？有没有付费限制？">免费吗？</button>
+                                    <button type="button" data-q="它和常见同类工具比有什么优缺点或替代品？">有替代品吗？</button>
+                                    <button type="button" data-q="在手机上能直接用吗？">手机能用吗？</button>
+                                </div>
+                                <div id="qa-thread" class="qa-thread">
+                                    <p class="qa-empty">点快捷问题或在底部输入框提问，Gemini 会用大白话回复。</p>
+                                </div>
+                            </section>
+                        </div>
+
+                        <div id="tab-panel-code" class="detail-panel hidden">
+                            <div class="code-toolbar">
+                                <div id="code-breadcrumbs" class="code-breadcrumbs"></div>
+                                <div id="code-filter-wrap" class="code-filter-wrap">
+                                    <input id="code-filter-input" type="search" placeholder="筛选当前目录文件名..." autocomplete="off" />
+                                </div>
+                            </div>
+                            <div id="code-status" class="code-status hidden"></div>
+                            <div id="code-dir-list" class="code-dir-list"></div>
+                            <div id="code-file-view" class="code-file-view hidden">
+                                <div class="code-file-head">
+                                    <div class="code-file-meta">
+                                        <button id="code-back-dir" class="btn-ghost-xs" type="button">← 目录</button>
+                                        <strong id="code-file-name"></strong>
+                                    </div>
+                                    <div class="code-file-actions">
+                                        <button id="code-explain-btn" class="code-ai-btn" type="button">AI 讲代码</button>
+                                        <button id="code-wrap-btn" class="btn-ghost-xs" type="button">换行</button>
+                                        <a id="code-gh-raw" class="btn-ghost-xs" href="#" target="_blank" rel="noopener noreferrer">原文件</a>
+                                    </div>
+                                </div>
+                                <div id="code-ai-explain" class="code-ai-explain hidden"></div>
+                                <pre id="code-content" class="code-content"></pre>
+                            </div>
+                        </div>
+
+                        <div id="tab-panel-readme" class="detail-panel hidden">
+                            <div class="readme-full-card">
+                                <div class="readme-full-head">
+                                    <span>README 节选</span>
+                                    <a id="readme-gh-link" href="#" target="_blank" rel="noopener noreferrer">GitHub 完整版 ↗</a>
+                                </div>
+                                <pre id="detail-readme-text">加载中...</pre>
+                            </div>
+                        </div>
+
+                        <div id="tab-panel-notes" class="detail-panel hidden">
+                            <div class="note-editor-card">
+                                <div class="note-editor-head">
+                                    <strong>私人笔记</strong>
+                                    <span id="note-save-status" class="micro-note">仅保存在手机本地</span>
+                                </div>
+                                <textarea id="note-textarea" class="note-textarea" rows="8" placeholder="记下想法、踩坑记录或试用计划..."></textarea>
+                                <div class="note-editor-foot">
+                                    <span class="micro-note">自动保存 · 不同步到 GitHub</span>
+                                    <button id="note-clear-btn" class="btn-ghost-xs" type="button">清空</button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <footer class="detail-bottom-bar">
+                    <form id="qa-form" class="qa-input-form">
+                        <input id="qa-input" type="text" placeholder="问问 Gemini..." autocomplete="off" enterkeyhint="send" />
+                        <button id="qa-send-btn" class="qa-send-btn" type="submit" aria-label="发送">发送</button>
+                    </form>
+                    <button id="detail-gh-star-btn" class="detail-icon-action detail-gh-star-btn" type="button" aria-label="GitHub Star">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round">
+                            <path d="M12 3l2.7 5.5 6.1.9-4.4 4.3 1 6.1L12 16.9 6.6 19.8l1-6.1-4.4-4.3 6.1-.9L12 3z"/>
+                        </svg>
+                        <span id="detail-gh-star-text">Star</span>
+                    </button>
+                    <button id="detail-save-btn" class="detail-icon-action" type="button" aria-label="收藏">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round">
+                            <path d="M12 20l-1.2-1.1C5.7 14.3 2.5 11.4 2.5 7.8 2.5 5 4.7 2.8 7.5 2.8c1.6 0 3.1.8 4.5 2 1.4-1.2 2.9-2 4.5-2 2.8 0 5 2.2 5 5 0 3.6-3.2 6.5-8.3 11.1L12 20z"/>
+                        </svg>
+                        <span>收藏</span>
+                    </button>
+                    <a id="detail-wiki-link" class="detail-icon-action" href="#" target="_blank" rel="noopener noreferrer" aria-label="DeepWiki">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.95" stroke-linejoin="round">
+                            <path d="M4.5 19.5A2.5 2.5 0 0 1 7 17h12.5"/>
+                            <path d="M7 2.5h12.5v19H7A2.5 2.5 0 0 1 4.5 19V5A2.5 2.5 0 0 1 7 2.5z"/>
+                        </svg>
+                        <span>Wiki</span>
+                    </a>
+                </footer>
+            </div>
+        </div>
+
+        <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <script src="/app.js"></script>
+</body>
+</html>

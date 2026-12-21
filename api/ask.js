@@ -1,14 +1,14 @@
 import { fetchRepoDetail, getGithubToken, validateRepoSegment } from '../lib/github.js';
-import { askAboutRepo, requireApiKey } from '../lib/gemini.js';
+import { askAboutRepo, requireAiConfig } from '../lib/ai.js';
 
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         return res.status(405).json({ error: '仅支持 POST 请求' });
     }
 
-    let apiKey;
+    let aiConfig;
     try {
-        apiKey = requireApiKey(req);
+        aiConfig = requireAiConfig(req);
     } catch (err) {
         return res.status(err.statusCode || 400).json({ code: err.code || 'NO_API_KEY', error: err.message });
     }
@@ -21,7 +21,7 @@ export default async function handler(req, res) {
     try {
         const detail = await fetchRepoDetail(owner, repo, getGithubToken(req));
         const result = await askAboutRepo({
-            apiKey,
+            aiConfig,
             model,
             repoInfo: { author: owner, repo, fullName: `${owner}/${repo}`, description, language },
             readmeText: detail.readmeText,
@@ -31,7 +31,7 @@ export default async function handler(req, res) {
         });
         return res.status(200).json(result);
     } catch (err) {
-        console.error('[api/ask]', err.code || '', err.message);
+        console.error('[api/ask]', aiConfig.provider, err.code || '', err.message);
         return res.status(err.statusCode || 500).json({
             code: err.code || 'ASK_ERROR',
             error: err.message || 'AI 回复失败，请稍后重试',

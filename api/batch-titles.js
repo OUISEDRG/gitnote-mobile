@@ -1,13 +1,13 @@
-import { requireApiKey, translateCardsBatch } from '../lib/gemini.js';
+import { requireAiConfig, translateCardsBatch } from '../lib/ai.js';
 
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         return res.status(405).json({ error: '仅支持 POST 请求' });
     }
 
-    let apiKey;
+    let aiConfig;
     try {
-        apiKey = requireApiKey(req);
+        aiConfig = requireAiConfig(req);
     } catch (err) {
         return res.status(err.statusCode || 400).json({ code: err.code || 'NO_API_KEY', error: err.message });
     }
@@ -18,10 +18,10 @@ export default async function handler(req, res) {
     }
 
     try {
-        const result = await translateCardsBatch({ apiKey, model, repos });
+        const result = await translateCardsBatch({ aiConfig, model, repos });
         return res.status(200).json(result);
     } catch (err) {
-        console.error('[api/batch-titles]', err.code || '', err.message);
+        console.error('[api/batch-titles]', aiConfig.provider, err.code || '', err.message);
         return res.status(err.statusCode || 500).json({
             code: err.code || 'BATCH_ERROR',
             error: err.message || '批量翻译失败',

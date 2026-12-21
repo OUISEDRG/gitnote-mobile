@@ -1,14 +1,14 @@
 import { fetchRepoDetail, getGithubToken, validateRepoSegment } from '../lib/github.js';
-import { explainRepo, requireApiKey } from '../lib/gemini.js';
+import { explainRepo, requireAiConfig } from '../lib/ai.js';
 
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
         return res.status(405).json({ error: '仅支持 POST 请求' });
     }
 
-    let apiKey;
+    let aiConfig;
     try {
-        apiKey = requireApiKey(req);
+        aiConfig = requireAiConfig(req);
     } catch (err) {
         return res.status(err.statusCode || 400).json({ code: err.code || 'NO_API_KEY', error: err.message });
     }
@@ -31,8 +31,8 @@ export default async function handler(req, res) {
             stars,
             starsToday,
         };
-        const { explanation, modelUsed, cached } = await explainRepo({
-            apiKey,
+        const { explanation, modelUsed, providerUsed, cached } = await explainRepo({
+            aiConfig,
             model,
             repoInfo,
             readmeText: detail.readmeText,
@@ -44,10 +44,11 @@ export default async function handler(req, res) {
             images: detail.images,
             readmePreview: detail.readmePreview,
             modelUsed,
+            providerUsed: providerUsed || aiConfig.provider,
             cached,
         });
     } catch (err) {
-        console.error('[api/explain]', err.code || '', err.message);
+        console.error('[api/explain]', aiConfig.provider, err.code || '', err.message);
         return res.status(err.statusCode || 500).json({
             code: err.code || 'EXPLAIN_ERROR',
             error: err.message || 'AI 解读失败，请稍后重试',

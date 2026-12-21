@@ -10,8 +10,9 @@ export default async function handler(req, res) {
     }
 
     try {
-        const detail = await fetchRepoDetail(owner, repo, getGithubToken(req));
-        res.setHeader('Cache-Control', 's-maxage=1800, stale-while-revalidate=3600');
+        const token = getGithubToken(req);
+        const detail = await fetchRepoDetail(owner, repo, token);
+        res.setHeader('Cache-Control', token ? 'private, no-store' : 's-maxage=1800, stale-while-revalidate=3600');
         return res.status(200).json({
             owner: detail.owner,
             repo: detail.repo,

@@ -45,8 +45,9 @@ export default async function handler(req, res) {
     }
 
     try {
-        const result = await fetchRepoMeta(owner, repo, getGithubToken(req));
-        res.setHeader('Cache-Control', 's-maxage=900, stale-while-revalidate=1800');
+        const token = getGithubToken(req);
+        const result = await fetchRepoMeta(owner, repo, token);
+        res.setHeader('Cache-Control', token ? 'private, no-store' : 's-maxage=900, stale-while-revalidate=1800');
         return res.status(200).json(result);
     } catch (err) {
         console.error('[api/repo-info]', err.message);

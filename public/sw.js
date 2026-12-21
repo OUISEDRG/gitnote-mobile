@@ -1,10 +1,13 @@
-const CACHE_NAME = 'gitnote-shell-v6';
+const CACHE_NAME = 'gitnote-shell-v11';
 const SHELL_ASSETS = [
     '/',
     '/index.html',
     '/styles.css',
     '/app.js',
     '/icon.svg',
+    '/icon-192.png',
+    '/icon-512.png',
+    '/apple-touch-icon.png',
     '/manifest.webmanifest',
 ];
 

@@ -29,6 +29,12 @@
     const PAGES = ['discover', 'search', 'saved', 'profile'];
     const ACCENTS = ['coral', 'blue', 'purple', 'pink', 'orange', 'yellow', 'green', 'graphite', 'custom'];
     const COLOR_STYLE_LABELS = { vivid: '鲜明', tinted: '着色', soft: '柔和', monochrome: '单色' };
+    const COLOR_STYLE_OPTIONS = [
+        { value: 'vivid', title: '鲜明', subtitle: '清爽白底搭配高饱和主题色，层次最清晰', badge: '默认', badgeType: 'rec', prose: true },
+        { value: 'tinted', title: '着色', subtitle: '背景与卡片柔和染入当前主题色调', prose: true },
+        { value: 'soft', title: '柔和', subtitle: '低饱和护眼质感，久刷不刺眼', prose: true },
+        { value: 'monochrome', title: '单色', subtitle: '极简黑白灰高对比，专注阅读内容', prose: true },
+    ];
     const XHS_COVER_PATTERN = ['cover-editorial', 'cover-terminal', 'cover-bold', 'cover-split', 'cover-terminal', 'cover-bold', 'cover-split', 'cover-editorial'];
     const XHS_BOLD_PALETTES = [
         ['#ff3b5c', '#d81b45'],
@@ -285,6 +291,8 @@
         aiEditingId: aiBoot.activeId,
         aiEditorProvider: 'gemini',
         aiEditorPreset: '',
+        aiEditorModels: [],
+        pickerConfig: null,
         autoTranslate: localStorage.getItem(KEYS.autoTranslate) !== 'false',
         bookmarks: loadJson(KEYS.bookmarks, {}),
         notes: loadJson(KEYS.notes, {}),
@@ -1076,9 +1084,7 @@
         $$('#tab-anim-group .opt-row').forEach((r) => r.classList.toggle('selected', r.dataset.tabAnim === state.tabAnim));
         $$('#glass-group .opt-row').forEach((r) => r.classList.toggle('selected', r.dataset.glass === state.glass));
 
-        const styleSel = $('#color-style-select');
         const styleLbl = $('#color-style-label');
-        if (styleSel) styleSel.value = colorStyle;
         if (styleLbl) styleLbl.textContent = COLOR_STYLE_LABELS[colorStyle];
 
         requestAnimationFrame(() => {
@@ -1241,23 +1247,155 @@
         }
     }
 
-    function populateModelSelect(models, currentModel, provider) {
-        const sel = $('#model-select');
-        if (!sel) return;
+    function updateModelPickerLabel(currentModel, provider, models = state.aiEditorModels) {
+        const lbl = $('#model-picker-label');
+        if (!lbl) return;
         const list = Array.isArray(models) ? models : [];
+        const clean = String(currentModel || '').trim();
+        if (clean && clean !== 'auto') {
+            const hit = list.find((m) => m.id === clean);
+            lbl.textContent = hit?.displayName && hit.displayName !== hit.id
+                ? `${hit.displayName} (${hit.id})`
+                : clean;
+            return;
+        }
+        if (provider === 'gemini') {
+            lbl.textContent = list.length > 0
+                ? `自动优选（已检测 ${list.length} 个模型，点此挑选）`
+                : '自动优选（推荐：最新 Flash-Lite / Flash）';
+        } else {
+            lbl.textContent = list.length > 0
+                ? `从已拉取的 ${list.length} 个模型中选择...`
+                : '点下方「测试并保存」拉取模型列表';
+        }
+    }
+
+    function populateModelSelect(models, currentModel, provider) {
+        state.aiEditorModels = Array.isArray(models) ? models : [];
+        updateModelPickerLabel(currentModel, provider, state.aiEditorModels);
+    }
+
+    function renderPickerList(filterText = '') {
+        const cfg = state.pickerConfig;
+        const listEl = $('#picker-options');
+        if (!cfg || !listEl) return;
+        const q = String(filterText || '').trim().toLowerCase();
+        const items = cfg.options.filter((o) => !q
+            || o.title.toLowerCase().includes(q)
+            || (o.subtitle || '').toLowerCase().includes(q)
+            || String(o.value || '').toLowerCase().includes(q));
+
+        if (items.length === 0) {
+            listEl.innerHTML = '<div class="picker-empty">没有找到匹配的选项</div>';
+            return;
+        }
+
+        const checkSvg = '<svg aria-hidden="true" class="opt-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>';
+        listEl.innerHTML = items.map((o) => {
+            const selected = o.value === cfg.selectedValue;
+            const badgeHtml = o.badge
+                ? `<span class="picker-badge ${o.badgeType || ''}">${escapeHtml(o.badge)}</span>`
+                : '';
+            const subHtml = o.subtitle
+                ? `<span class="picker-opt-sub ${o.prose ? 'prose' : ''}">${escapeHtml(o.subtitle)}</span>`
+                : '';
+            return `
+                <button type="button" class="picker-opt press-host ${selected ? 'selected' : ''}" role="option" aria-selected="${selected}" data-picker-val="${escapeHtml(o.value)}">
+                    <div class="picker-opt-body">
+                        <div class="picker-opt-top">
+                            <span class="picker-opt-title">${escapeHtml(o.title)}</span>
+                            ${badgeHtml}
+                        </div>
+                        ${subHtml}
+                    </div>
+                    ${checkSvg}
+                </button>
+            `;
+        }).join('');
+    }
+
+    function openCustomPicker({ title, options, selectedValue, searchable = false, searchPlaceholder = '搜索...', onSelect }) {
+        state.pickerConfig = { title, options, selectedValue, onSelect };
+        $('#picker-title').textContent = title;
+        const searchWrap = $('#picker-search-wrap');
+        const searchInput = $('#picker-search-input');
+        const showSearch = Boolean(searchable && options.length > 6);
+        searchWrap.classList.toggle('hidden', !showSearch);
+        searchInput.value = '';
+        searchInput.placeholder = searchPlaceholder;
+        renderPickerList('');
+        openSheet('picker-sheet');
+        requestAnimationFrame(() => {
+            const selectedEl = $('#picker-options .picker-opt.selected');
+            selectedEl?.scrollIntoView({ block: 'center', behavior: 'instant' });
+        });
+    }
+
+    function openModelPicker() {
+        const provider = state.aiEditorProvider === 'openai' ? 'openai' : 'gemini';
+        const models = Array.isArray(state.aiEditorModels) && state.aiEditorModels.length > 0
+            ? state.aiEditorModels
+            : (provider === 'gemini' ? [
+                { id: 'gemini-2.5-flash-lite', displayName: 'Gemini 2.5 Flash-Lite' },
+                { id: 'gemini-3.1-flash-lite', displayName: 'Gemini 3.1 Flash Lite' },
+                { id: 'gemini-2.5-flash', displayName: 'Gemini 2.5 Flash' },
+                { id: 'gemini-3.5-flash-lite', displayName: 'Gemini 3.5 Flash Lite' },
+                { id: 'gemini-3.5-flash', displayName: 'Gemini 3.5 Flash' },
+            ] : []);
+        if (provider !== 'gemini' && models.length === 0) {
+            showToast('先点下方「测试并保存」拉取模型列表');
+            return;
+        }
+        const currentRaw = $('#ai-model-input').value.trim();
+        const selectedValue = currentRaw || (provider === 'gemini' ? 'auto' : '');
+
         const options = [];
         if (provider === 'gemini') {
-            options.push('<option value="auto">自动优选（推荐：最新 Flash-Lite / Flash）</option>');
-        } else {
-            options.push(`<option value="">${list.length > 0 ? '从已拉取模型中快选...' : '点下方「测试并保存」拉取模型列表'}</option>`);
+            options.push({
+                value: 'auto',
+                title: '自动优选（智能回退防 503）',
+                subtitle: '自动挑最稳 Flash-Lite / Flash，拥堵时自动切换',
+                badge: '推荐',
+                badgeType: 'rec',
+                prose: true,
+            });
         }
-        for (const m of list) {
-            const label = m.displayName && m.displayName !== m.id ? `${m.id} — ${m.displayName}` : m.id;
-            options.push(`<option value="${escapeHtml(m.id)}">${escapeHtml(label)}</option>`);
+        for (const m of models) {
+            const id = m.id;
+            const lower = id.toLowerCase();
+            let badge = '';
+            let badgeType = '';
+            if (/preview|exp/i.test(lower)) {
+                badge = '预览';
+            } else if (/2\.5-flash-lite|3\.1-flash-lite|flash-lite/.test(lower)) {
+                badge = '稳且快';
+                badgeType = 'stable';
+            } else if (/2\.5-flash|3\.5-flash|deepseek-chat|agnes-3\.0-flash/.test(lower)) {
+                badge = '均衡';
+                badgeType = 'rec';
+            }
+            options.push({
+                value: id,
+                title: m.displayName && m.displayName !== id ? m.displayName : id,
+                subtitle: id,
+                badge,
+                badgeType,
+                prose: false,
+            });
         }
-        sel.innerHTML = options.join('');
-        if (currentModel && list.some((m) => m.id === currentModel)) sel.value = currentModel;
-        else sel.value = provider === 'gemini' ? 'auto' : '';
+
+        openCustomPicker({
+            title: provider === 'gemini' ? '选择 Gemini 模型' : '选择 AI 模型',
+            options,
+            selectedValue,
+            searchable: true,
+            searchPlaceholder: '搜索模型名，如 2.5 / flash / lite...',
+            onSelect: (val) => {
+                if (val === 'auto') $('#ai-model-input').value = '';
+                else $('#ai-model-input').value = val;
+                updateModelPickerLabel(val, provider, models);
+            },
+        });
     }
 
     function loadProfileIntoEditor(profileId) {
@@ -3220,10 +3358,19 @@
             applyTheme();
             showToast('已恢复默认配色');
         });
-        $('#color-style-select').addEventListener('change', (e) => {
-            state.colorStyle = e.target.value;
-            localStorage.setItem(KEYS.colorStyle, state.colorStyle);
-            applyTheme();
+        $('#row-color-style').addEventListener('click', () => {
+            openCustomPicker({
+                title: '配色风格',
+                options: COLOR_STYLE_OPTIONS,
+                selectedValue: state.colorStyle,
+                searchable: false,
+                onSelect: (val) => {
+                    if (!COLOR_STYLE_LABELS[val]) return;
+                    state.colorStyle = val;
+                    localStorage.setItem(KEYS.colorStyle, state.colorStyle);
+                    applyTheme();
+                },
+            });
         });
         $('#dock-style-group').addEventListener('click', (e) => {
             const btn = e.target.closest('[data-dock-style]');
@@ -3296,10 +3443,18 @@
             inp.type = inp.type === 'password' ? 'text' : 'password';
             $('#toggle-key-vis').textContent = inp.type === 'password' ? '显示' : '隐藏';
         });
-        $('#model-select').addEventListener('change', (e) => {
-            const val = e.target.value;
-            if (val === 'auto') $('#ai-model-input').value = '';
-            else if (val) $('#ai-model-input').value = val;
+        $('#model-picker-btn').addEventListener('click', openModelPicker);
+        $('#ai-model-input').addEventListener('input', (e) => {
+            updateModelPickerLabel(e.target.value, state.aiEditorProvider, state.aiEditorModels);
+        });
+        $('#picker-search-input').addEventListener('input', (e) => renderPickerList(e.target.value));
+        $('#picker-options').addEventListener('click', (e) => {
+            const btn = e.target.closest('.picker-opt[data-picker-val]');
+            if (!btn || !state.pickerConfig) return;
+            const val = btn.dataset.pickerVal;
+            const cb = state.pickerConfig.onSelect;
+            closeSheet('picker-sheet');
+            cb?.(val);
         });
         $('#btn-test-key').addEventListener('click', () => saveAiProfile({ testFirst: true }));
         $('#btn-save-ai').addEventListener('click', () => saveAiProfile({ testFirst: false }));

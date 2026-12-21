@@ -364,17 +364,11 @@
                                     </button>
                                     <input id="custom-color-input" type="color" value="#ff2442" class="visually-hidden" tabindex="-1" aria-hidden="true" />
                                 </div>
-                                <label class="opt-row select-row press-host">
+                                <button id="row-color-style" class="opt-row select-row press-host" type="button" aria-haspopup="dialog">
                                     <span class="opt-label">配色风格</span>
                                     <span id="color-style-label" class="row-value">鲜明</span>
                                     <svg aria-hidden="true" class="row-updown" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/></svg>
-                                    <select id="color-style-select" class="row-select" aria-label="配色风格">
-                                        <option value="vivid">鲜明</option>
-                                        <option value="tinted">着色</option>
-                                        <option value="soft">柔和</option>
-                                        <option value="monochrome">单色</option>
-                                    </select>
-                                </label>
+                                </button>
                             </div>
 
                             <div class="section-head">
@@ -723,10 +717,11 @@
                         <button id="toggle-key-vis" class="icon-btn" type="button">显示</button>
                     </div>
                     <label class="field-label" for="ai-model-input">模型 ID</label>
-                    <input id="ai-model-input" class="modal-input" type="text" placeholder="如 agnes-3.0-flash 或 gemini-3.5-flash-lite" autocomplete="off" spellcheck="false" />
-                    <select id="model-select" class="select-input ai-model-select" aria-label="从已检测模型中选择">
-                        <option value="auto">自动优选（点下方「测试并保存」拉取列表）</option>
-                    </select>
+                    <input id="ai-model-input" class="modal-input" type="text" placeholder="如 agnes-3.0-flash 或 gemini-2.5-flash-lite" autocomplete="off" spellcheck="false" />
+                    <button id="model-picker-btn" class="picker-trigger press-host" type="button" aria-haspopup="dialog" aria-label="从已检测模型中选择">
+                        <span id="model-picker-label" class="picker-trigger-text">自动优选（点下方「测试并保存」拉取列表）</span>
+                        <svg aria-hidden="true" class="row-updown" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.5l4-4 4 4M8 14.5l4 4 4-4"/></svg>
+                    </button>
                     <div class="btn-row ai-action-row">
                         <button id="btn-test-key" class="btn-primary press-host" type="button">测试并保存</button>
                         <button id="btn-save-ai" class="btn-ghost-sm press-host" type="button">仅保存</button>
@@ -779,6 +774,22 @@
                     <div id="add-repo-error" class="status-banner err hidden" role="alert"></div>
                     <button id="add-repo-submit" class="btn-primary modal-submit press-host" type="submit">打开并解读</button>
                 </form>
+            </div>
+        </div>
+
+        <!-- 底部抽屉 5：自定义圆角液态选择器（彻底替代系统原生 <select>） -->
+        <div id="picker-sheet" class="modal-backdrop picker-backdrop hidden" role="dialog" aria-modal="true" aria-label="选择选项">
+            <div class="modal-sheet sheet-tall picker-sheet">
+                <div class="modal-handle" aria-hidden="true"></div>
+                <div class="modal-head">
+                    <h3 id="picker-title">选择模型</h3>
+                    <button class="modal-close" data-close-sheet="picker-sheet" type="button" aria-label="关闭">×</button>
+                </div>
+                <div id="picker-search-wrap" class="picker-search-wrap hidden">
+                    <svg aria-hidden="true" class="icon-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round"><circle cx="11" cy="11" r="6.8"/><path d="M20 20l-3.8-3.8"/></svg>
+                    <input id="picker-search-input" type="search" aria-label="搜索选项" placeholder="搜索模型名称，如 flash / lite..." autocomplete="off" />
+                </div>
+                <div id="picker-options" class="picker-list" role="listbox"></div>
             </div>
         </div>
 

@@ -1,4 +1,4 @@
-import { fetchRepoTreeOrFile, getGithubToken, validateRepoSegment } from '../lib/github.js';
+import { fetchRepoTreeOrFile, getUserGithubToken, validateRepoSegment } from '../lib/github.js';
 
 export default async function handler(req, res) {
     if (req.method !== 'GET') {
@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     }
 
     try {
-        const token = getGithubToken(req);
+        const token = getUserGithubToken(req);
         const result = await fetchRepoTreeOrFile(owner, repo, path, ref, token);
         res.setHeader('Cache-Control', token ? 'private, no-store' : 's-maxage=600, stale-while-revalidate=1200');
         return res.status(200).json(result);

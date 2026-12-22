@@ -1,4 +1,4 @@
-import { fetchRepoDetail, getGithubToken, validateRepoSegment } from '../lib/github.js';
+import { fetchRepoDetail, getUserGithubToken, tokenScopeTag, validateRepoSegment } from '../lib/github.js';
 import { explainRepo, requireAiConfig } from '../lib/ai.js';
 
 export default async function handler(req, res) {
@@ -21,7 +21,8 @@ export default async function handler(req, res) {
     }
 
     try {
-        const detail = await fetchRepoDetail(owner, repo, getGithubToken(req));
+        const userToken = getUserGithubToken(req);
+        const detail = await fetchRepoDetail(owner, repo, userToken);
         const repoInfo = {
             author: owner,
             repo,
@@ -37,6 +38,7 @@ export default async function handler(req, res) {
             repoInfo,
             readmeText: detail.readmeText,
             forceRefresh: Boolean(forceRefresh),
+            tokenScope: tokenScopeTag(userToken),
         });
 
         return res.status(200).json({

@@ -1,4 +1,4 @@
-import { fetchGithubUser, getGithubToken, pollDeviceFlow, startDeviceFlow } from '../lib/github.js';
+import { fetchGithubUser, getUserGithubToken, pollDeviceFlow, startDeviceFlow } from '../lib/github.js';
 
 export default async function handler(req, res) {
     if (req.method !== 'POST') {
@@ -27,10 +27,11 @@ export default async function handler(req, res) {
         }
 
         // Default: verify token (via header) or public username
-        const token = body.useUsernameOnly ? '' : (req.headers?.['x-github-token'] || req.headers?.['X-GitHub-Token'] || getGithubToken(req));
+        const userToken = getUserGithubToken(req);
+        const token = body.useUsernameOnly ? '' : userToken;
         const username = body.username || '';
         const user = await fetchGithubUser({
-            token: body.username && !req.headers?.['x-github-token'] ? '' : token,
+            token: body.username && !userToken ? '' : token,
             username,
         });
         return res.status(200).json({ ok: true, user });

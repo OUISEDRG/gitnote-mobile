@@ -1,4 +1,4 @@
-import { fetchRepoDetail, getGithubToken, validateRepoSegment } from '../lib/github.js';
+import { fetchRepoDetail, getUserGithubToken, validateRepoSegment } from '../lib/github.js';
 import { askAboutRepo, requireAiConfig } from '../lib/ai.js';
 
 export default async function handler(req, res) {
@@ -19,7 +19,7 @@ export default async function handler(req, res) {
     }
 
     try {
-        const detail = await fetchRepoDetail(owner, repo, getGithubToken(req));
+        const detail = await fetchRepoDetail(owner, repo, getUserGithubToken(req));
         const result = await askAboutRepo({
             aiConfig,
             model,

@@ -1,4 +1,4 @@
-import { fetchRepoMeta, getGithubToken, validateRepoSegment } from '../lib/github.js';
+import { fetchRepoMeta, getAppGithubToken, getUserGithubToken, validateRepoSegment } from '../lib/github.js';
 
 function parseGithubInput(raw) {
     const text = String(raw || '').trim();
@@ -45,9 +45,10 @@ export default async function handler(req, res) {
     }
 
     try {
-        const token = getGithubToken(req);
-        const result = await fetchRepoMeta(owner, repo, token);
-        res.setHeader('Cache-Control', token ? 'private, no-store' : 's-maxage=900, stale-while-revalidate=1800');
+        const userToken = getUserGithubToken(req);
+        const token = userToken || getAppGithubToken();
+        const result = await fetchRepoMeta(owner, repo, token, { publicOnly: !userToken });
+        res.setHeader('Cache-Control', userToken ? 'private, no-store' : 's-maxage=900, stale-while-revalidate=1800');
         return res.status(200).json(result);
     } catch (err) {
         console.error('[api/repo-info]', err.message);

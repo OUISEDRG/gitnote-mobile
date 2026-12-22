@@ -1,3 +1,4 @@
+import { getUserGithubToken, tokenScopeTag } from '../lib/github.js';
 import { requireAiConfig, translateCardsBatch } from '../lib/ai.js';
 
 export default async function handler(req, res) {
@@ -18,7 +19,12 @@ export default async function handler(req, res) {
     }
 
     try {
-        const result = await translateCardsBatch({ aiConfig, model, repos });
+        const result = await translateCardsBatch({
+            aiConfig,
+            model,
+            repos,
+            tokenScope: tokenScopeTag(getUserGithubToken(req)),
+        });
         return res.status(200).json(result);
     } catch (err) {
         console.error('[api/batch-titles]', aiConfig.provider, err.code || '', err.message);

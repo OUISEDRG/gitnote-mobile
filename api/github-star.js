@@ -1,7 +1,17 @@
-import { checkGithubStar, getGithubToken, setGithubStar } from '../lib/github.js';
+import { checkGithubStar, getUserGithubToken, setGithubStar } from '../lib/github.js';
 
 export default async function handler(req, res) {
-    const token = req.headers?.['x-github-token'] || req.headers?.['X-GitHub-Token'] || getGithubToken(req);
+    if (req.method !== 'GET' && req.method !== 'POST') {
+        return res.status(405).json({ error: '不支持的请求方式' });
+    }
+
+    const token = getUserGithubToken(req);
+    if (!token) {
+        return res.status(401).json({
+            code: 'NO_GITHUB_TOKEN',
+            error: '请先连接你的 GitHub 账号',
+        });
+    }
 
     try {
         if (req.method === 'GET') {
@@ -11,13 +21,9 @@ export default async function handler(req, res) {
             return res.status(200).json(result);
         }
 
-        if (req.method === 'POST') {
-            const { owner = '', repo = '', starred = true } = req.body || {};
-            const result = await setGithubStar({ token, owner, repo, starred: Boolean(starred) });
-            return res.status(200).json(result);
-        }
-
-        return res.status(405).json({ error: '不支持的请求方式' });
+        const { owner = '', repo = '', starred = true } = req.body || {};
+        const result = await setGithubStar({ token, owner, repo, starred: Boolean(starred) });
+        return res.status(200).json(result);
     } catch (err) {
         console.error('[api/github-star]', err.message);
         return res.status(err.statusCode || 500).json({

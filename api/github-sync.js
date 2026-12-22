@@ -2,7 +2,7 @@ import {
     fetchFollowingFeed,
     fetchUserRepos,
     fetchUserStarred,
-    getGithubToken,
+    getUserGithubToken,
 } from '../lib/github.js';
 
 export default async function handler(req, res) {
@@ -11,7 +11,7 @@ export default async function handler(req, res) {
     }
 
     const { type = 'starred', username = '', page = '1', refresh = '' } = req.query || {};
-    const token = getGithubToken(req);
+    const token = getUserGithubToken(req);
     const shouldRefresh = refresh === '1' || refresh === 'true';
 
     if (!token && !String(username || '').trim()) {
